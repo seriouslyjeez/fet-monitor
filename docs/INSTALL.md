@@ -215,6 +215,21 @@ If the TV finds no network for 3 minutes after it starts, the setup opens by its
 The Pi writes almost nothing to its card while it runs, so switching it off with the TV is safe. FeT TV does not
 update itself: write the card again with a newer `fet-tv` image when a release mentions FeT TV.
 
+### 9a. FeT TV on a Pi that already runs Raspberry Pi OS
+
+For someone comfortable with a terminal. Write **Raspberry Pi OS Lite (64-bit)** with Raspberry Pi Imager (in its
+settings: a user name and password, and SSH on). A network cable is easiest: when the TV's setup network starts, the
+Pi's WiFi is busy with it and an SSH session over WiFi ends. Download `fet-monitor-<version>.tar.gz` from the
+release (it contains FeT TV), copy it to the Pi, then on the Pi:
+
+    tar -xzf fet-monitor-<version>.tar.gz
+    sudo bash fet-monitor-<version>/fettv/install.sh
+    sudo reboot
+
+It installs Chromium and cage (a few minutes), FeT TV and its two services, and keeps your login and SSH. After the
+restart the TV shows **Set up this TV display**: continue at step 4 above. The logs (kept in memory, until the next
+restart): `journalctl -b -u fet-tv -u fet-tv-kiosk`. To remove it: `sudo bash /path/to/fettv/install.sh --uninstall`.
+
 ---
 
 ## Advanced: install on a Raspberry Pi that already runs Raspberry Pi OS

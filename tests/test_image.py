@@ -49,16 +49,15 @@ class TVStage(unittest.TestCase):
         self.assertIn("fettv/__main__.py", (self.TV / "00-tv/01-run.sh").read_text(), "a release without fettv/ stops the build")
 
     def test_what_the_image_gets(self):
+        """The same installer as on a running Pi (tests/test_tv_install.py checks what it does), in image mode."""
         chroot = (self.TV / "00-tv/02-run-chroot.sh").read_text()
-        self.assertIn("for pkg in fettv fetsetup fetserver; do", chroot)
-        self.assertNotIn("install.sh", chroot, "the FeT Monitor server is not installed on a TV")
-        for line in ("systemctl enable fet-tv.service fet-tv-kiosk.service", "systemctl disable getty@tty1.service",
-                     "systemctl disable ssh.service", "Storage=volatile", "apt-daily.timer", "disable_splash=1",
-                     'cmdline_with(old, "1080p")', "usermod --lock --expiredate 1 --shell /usr/sbin/nologin fetimage",
-                     "--shell /usr/sbin/nologin fet-tv", "/etc/chromium/policies/managed/fet-tv.json"):
-            self.assertIn(line, chroot)
-        policy = chroot[chroot.index("<<'JSON'") + 8:chroot.index("\nJSON\n")]
-        self.assertFalse(json.loads(policy)["PasswordManagerEnabled"])
+        self.assertIn("bash ./fettv/install.sh --image", chroot)
+        self.assertNotIn("./install.sh", chroot.replace("./fettv/install.sh", ""), "the FeT Monitor server is not installed on a TV")
+        self.assertIn("usermod --lock --expiredate 1 --shell /usr/sbin/nologin fetimage", chroot, "the build user never logs in")
+        pkgs = (self.TV / "00-tv/00-packages").read_text().split()
+        installer = (ROOT / "fettv/install.sh").read_text()
+        listed = installer[installer.index("APT_PACKAGES=(") + 14:].split(")")[0].split()
+        self.assertEqual(sorted(pkgs), sorted(listed), "the image and a running Pi get the same packages")
 
     def test_units(self):
         run = (ROOT / "deploy/fet-tv.service").read_text()
