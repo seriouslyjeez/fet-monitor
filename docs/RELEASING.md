@@ -26,10 +26,12 @@ on GitHub, or already published.
 5. The SD card image: publishing the release starts the GitHub Actions workflow *SD card image*
    (`.github/workflows/image.yml`, about an hour). It downloads the signed release, checks its signature with
    `fetserver/release_signers` and refuses to build otherwise, builds Raspberry Pi OS Lite (Trixie, 64-bit) with
-   FeT Monitor (`image/stage-fet`, `install.sh --image`) and attaches `fet-monitor-<version>-pi.img.xz` and
-   `IMAGE-SHA256SUMS` to the release. Then sign it: `python3 tools/release.py image <version> --publish` downloads the
-   image, checks its hash on your computer, signs `IMAGE-SHA256SUMS` and uploads `IMAGE-SHA256SUMS.sig`. To rebuild
-   an image by hand: Actions → *SD card image* → *Run workflow* with the tag.
+   FeT Monitor (`image/stage-fet`, `install.sh --image`) and, in parallel, the FeT TV image (`image/stage-tv`: fettv/
+   with the fetsetup and fetserver code it uses, cage and Chromium; no FeT Monitor server), then attaches
+   `fet-monitor-<version>-pi.img.xz`, `fet-tv-<version>-pi.img.xz` and one `IMAGE-SHA256SUMS` listing both (only when
+   both built). Then sign them: `python3 tools/release.py image <version> --publish` downloads both images, checks each
+   hash on your computer, signs `IMAGE-SHA256SUMS` and uploads `IMAGE-SHA256SUMS.sig`. To rebuild the images by hand:
+   Actions → *SD card image* → *Run workflow* with the tag.
 
 ## FeT Bridge firmware release (tag `fw-<version>`)
 

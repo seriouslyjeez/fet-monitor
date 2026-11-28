@@ -1,7 +1,9 @@
-# The FeT Monitor SD card image: Raspberry Pi OS Lite (Trixie, 64-bit) with FeT Monitor installed, SSH off, and the
-# setup network on first start. Built from the SIGNED server release of the same tag (the signature is checked first),
-# so the image contains exactly the code that was signed. Attached to that release as fet-monitor-<ver>-pi.img.xz with
-# IMAGE-SHA256SUMS; `python3 tools/release.py image <ver>` (the release key's owner) adds IMAGE-SHA256SUMS.sig.
+# The SD card images: Raspberry Pi OS Lite (Trixie, 64-bit), SSH off, a setup network on first start.
+#   fet-monitor-<ver>-pi.img.xz  FeT Monitor (image/stage-fet)
+#   fet-tv-<ver>-pi.img.xz       FeT TV: a Pi on a plain HDMI TV showing one of the Monitor's TV displays (image/stage-tv)
+# Both are built from the SIGNED server release of the same tag (the signature is checked first), so they contain
+# exactly the code that was signed. Attached to that release with one IMAGE-SHA256SUMS listing both;
+# `python3 tools/release.py image <ver>` (the release key's owner) adds IMAGE-SHA256SUMS.sig.
 name: SD card image
 
 on:
@@ -21,13 +23,25 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || startsWith(github.event.release.tag_name, 'v')
     runs-on: ubuntu-latest
     timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - product: fet-monitor
+            stage: stage-fet
+            files: image/stage-fet/00-fet/files
+            hostname: fetmonitor
+          - product: fet-tv
+            stage: stage-tv
+            files: image/stage-tv/00-tv/files
+            hostname: fettv
     env:
       TAG: ${{ github.event.release.tag_name || inputs.tag }}
       GH_TOKEN: ${{ github.token }}
     steps:
       # The build scripts (image/) and the trusted signers come from the workflow's own commit: the tag itself on a
-      # release, main on a manual re-run (so a fixed build can rebuild an earlier release). FeT Monitor itself comes only
-      # from the signed release archive below.
+      # release, main on a manual re-run (so a fixed build can rebuild an earlier release). FeT Monitor and FeT TV
+      # themselves come only from the signed release archive below.
       - uses: actions/checkout@v4
 
       - name: Download and check the signed server release
@@ -39,8 +53,8 @@ jobs:
             -s SHA256SUMS.sig < SHA256SUMS
           sha256sum -c --ignore-missing SHA256SUMS
           grep -q " fet-monitor-$V.tar.gz\$" SHA256SUMS
-          mkdir -p ../image/stage-fet/00-fet/files/fet-monitor
-          tar -xzf "fet-monitor-$V.tar.gz" -C ../image/stage-fet/00-fet/files/fet-monitor --strip-components 1
+          mkdir -p "../${{ matrix.files }}/fet-monitor"
+          tar -xzf "fet-monitor-$V.tar.gz" -C "../${{ matrix.files }}/fet-monitor" --strip-components 1
           echo "VERSION=$V" >> "$GITHUB_ENV"
 
       # pi-gen needs ~15-20 GB; the runner has ~14 GB free. The action's own cleanup (increase-runner-disk-size) runs
@@ -57,7 +71,8 @@ jobs:
           df -h /
 
       # pi-gen refuses a first user without a password when first-boot rename is off. It gets a random one, made here
-      # and never kept; image/stage-fet then locks the account (the setup page creates the admin login).
+      # and never kept; the image's stage then locks the account (FeT Monitor's setup page creates the admin login;
+      # FeT TV has no login at all).
       - name: A throwaway password for the build user
         run: |
           P="$(openssl rand -base64 33 | tr -d '\n/+=')"
@@ -68,12 +83,12 @@ jobs:
         id: build
         uses: usimd/pi-gen-action@v1
         with:
-          image-name: fet-monitor-${{ env.VERSION }}-pi
+          image-name: ${{ matrix.product }}-${{ env.VERSION }}-pi
           release: trixie
           pi-gen-version: arm64
-          stage-list: stage0 stage1 stage2 ./image/stage-fet
-          hostname: fetmonitor
-          username: fetimage                 # locked by image/stage-fet: the setup page creates the admin login
+          stage-list: stage0 stage1 stage2 ./image/${{ matrix.stage }}
+          hostname: ${{ matrix.hostname }}
+          username: fetimage                 # locked by the image's stage
           password: ${{ env.BUILD_USER_PASS }}
           disable-first-boot-user-rename: 1
           enable-ssh: 0
@@ -86,9 +101,35 @@ jobs:
           verbose-output: true               # pi-gen's own messages in the log when it stops
           increase-runner-disk-size: false   # done above
 
-      - name: Attach to the release
+      - name: Keep the image for the attach job
         run: |
           mkdir -p out
-          cp "${{ steps.build.outputs.image-path }}" "out/fet-monitor-$VERSION-pi.img.xz"
-          (cd out && sha256sum "fet-monitor-$VERSION-pi.img.xz" > IMAGE-SHA256SUMS && cat IMAGE-SHA256SUMS)
-          gh release upload "$TAG" out/fet-monitor-$VERSION-pi.img.xz out/IMAGE-SHA256SUMS --repo "$GITHUB_REPOSITORY" --clobber
+          cp "${{ steps.build.outputs.image-path }}" "out/${{ matrix.product }}-$VERSION-pi.img.xz"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.product }}
+          path: out/${{ matrix.product }}-${{ env.VERSION }}-pi.img.xz
+          compression-level: 0               # already xz
+          retention-days: 3
+
+  # Both images, or neither: one IMAGE-SHA256SUMS lists both, so one signature covers both.
+  attach:
+    needs: image
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - name: Attach to the release
+        run: |
+          V="${TAG#v}"
+          cd out
+          ls -l
+          sha256sum "fet-monitor-$V-pi.img.xz" "fet-tv-$V-pi.img.xz" > IMAGE-SHA256SUMS
+          cat IMAGE-SHA256SUMS
+          gh release upload "$TAG" "fet-monitor-$V-pi.img.xz" "fet-tv-$V-pi.img.xz" IMAGE-SHA256SUMS --repo "$GITHUB_REPOSITORY" --clobber

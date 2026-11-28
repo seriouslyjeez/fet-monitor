@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FeT TV</title>
+<style>
+/* The TV's own screen: read from across the range. Sizes follow the screen (vmin), so 720p and 1080p look alike. */
+:root{--bg:#0d1014;--fg:#eef1f5;--mut:#9aa3ae;--line:#2a313a;--pri:#7fb0ff;--bad:#ff8f86;--card:#161b22}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--fg);cursor:none;
+  font:2.6vmin/1.4 "DejaVu Sans",-apple-system,"Segoe UI",Roboto,sans-serif}
+#frame{position:fixed;inset:0;width:100%;height:100%;border:0;background:var(--bg)}
+#status{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:5vmin;background:var(--bg)}
+#status[hidden]{display:none}
+.card{display:flex;gap:6vmin;align-items:center;max-width:150vmin}
+.txt{flex:1;min-width:0}
+h1{font-size:5.4vmin;line-height:1.15;margin:0 0 2.5vmin;font-weight:700}
+p{margin:0 0 1.8vmin}
+.big{font-size:4.2vmin;font-weight:700;word-break:break-all}
+.mut{color:var(--mut)}
+.bad{color:var(--bad)}
+.qr{background:#fff;padding:2vmin;border-radius:1.5vmin;flex:none;width:42vmin;height:42vmin}
+.qr svg{width:100%;height:100%;display:block}
+ol{margin:0 0 2vmin;padding-left:4.5vmin}
+li{margin-bottom:1.4vmin}
+.foot{position:fixed;left:3vmin;right:3vmin;bottom:2.5vmin;display:flex;justify-content:space-between;font-size:2vmin;color:var(--mut)}
+.mark{font-weight:700;color:var(--fg)}
+.dots::after{content:"";animation:dots 1.5s steps(4) infinite}
+@keyframes dots{0%{content:""}25%{content:"."}50%{content:".."}75%{content:"..."}}
+</style>
+</head>
+<body>
+<iframe id="frame" title="FeT Monitor TV display" allow="autoplay; screen-wake-lock; fullscreen" hidden></iframe>
+<div id="status"><div class="card"><div class="txt"><h1 class="dots">FeT TV is starting</h1></div></div></div>
+<div class="foot" id="foot" hidden></div>
+<script src="/qrcode.js"></script>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+let shownUrl = null, shownEpoch = -1, misses = 0, last = null;
+window.frameLoads = 0;                      // the Monitor's page loaded in the frame (tests/test_tv_browser.py)
+$('frame').addEventListener('load', () => { if (shownUrl) window.frameLoads++; });
+
+function wifiQr(ssid) {                     // a phone's camera joins the open setup network from this
+  const q = s => s.replace(/([\\;,:"])/g, '\\$1');
+  try {
+    qrcode.stringToBytes = qrcode.stringToBytesFuncs['UTF-8'];
+    const qr = qrcode(0, 'M'); qr.addData('WIFI:T:nopass;S:' + q(ssid) + ';;'); qr.make();
+    return qr.createSvgTag({cellSize: 4, margin: 2, scalable: true});
+  } catch (e) { return ''; }
+}
+function changeHow(s) {
+  return 'To change this TV\'s settings: switch the Pi off as soon as the TV shows its picture, ' + (s.quick_starts - 1) +
+    ' times in a row; at the next start the setup opens.';
+}
+function setupCard(s) {
+  const st = s.setup, why = {asked: 'Setup opened by the power cycles.', nonetwork: 'The TV found no network when it started.'}[st.why] || '';
+  return '<div class="card"><div class="qr">' + wifiQr(st.ssid) + '</div><div class="txt">' +
+    '<h1>Set up this TV display</h1><ol>' +
+    '<li>On a phone, join the WiFi <span class="big">' + esc(st.ssid) + '</span><br><span class="mut">(scan the code, or choose it in the WiFi settings)</span></li>' +
+    '<li>The setup page opens by itself. If not, open <b>' + esc(st.page) + '</b></li>' +
+    '<li>Enter the club network, the FeT Monitor\'s address and the display\'s code (Range Control &rarr; TV displays).</li></ol>' +
+    (st.error ? '<p class="bad">' + esc(st.error) + '</p>' : why ? '<p class="mut">' + esc(why) + '</p>' : '') + '</div></div>';
+}
+function card(title, lines, cls) {
+  return '<div class="card"><div class="txt"><h1' + (cls ? ' class="' + cls + '"' : '') + '>' + title + '</h1>' + lines.map(l => '<p>' + l + '</p>').join('') + '</div></div>';
+}
+function statusHtml(s) {
+  const where = s.monitor ? '<span class="big">' + esc(s.monitor) + '</span>' : '';
+  switch (s.phase) {
+    case 'setup': return setupCard(s);
+    case 'testing': return card('Trying the network', ['The setup network is gone for up to a minute while the TV joins the network and asks the FeT Monitor.',
+      '<span class="mut">If it does not work, the setup network comes back with the reason: join it again on the phone.</span>'], 'dots');
+    case 'connecting': return card('Connecting to the network', [s.reason ? '<span class="mut">' + esc(s.reason) + '</span>' : '',
+      '<span class="mut">' + esc(changeHow(s)) + '</span>'], 'dots');
+    case 'restarting': return card('Restarting once', ['The picture size changed: the Pi restarts for it.'], 'dots');
+    case 'nomonitor': return card('Waiting for the FeT Monitor', ['FeT Monitor at ' + where + ', display <b>' + esc(s.code) + '</b>',
+      '<span class="bad">' + esc(s.reason || '') + '</span>',
+      '<span class="mut">The TV keeps asking: it shows the display as soon as the FeT Monitor answers.</span>',
+      '<span class="mut">' + esc(changeHow(s)) + '</span>'], 'dots');
+    default: return card('FeT TV is starting', [], 'dots');
+  }
+}
+function foot(s) {
+  return '<span><span class="mark">FeT TV</span> ' + esc(s.version || '') + '</span>' +
+    '<span>' + [s.ip ? 'This TV: ' + esc(s.ip) : '', s.code ? 'display ' + esc(s.code) : ''].filter(Boolean).join(' &middot; ') + '</span>';
+}
+function apply(s) {
+  const showing = s.phase === 'showing' && s.url;
+  if (showing && (shownUrl !== s.url || shownEpoch !== s.epoch)) {   // (re)load: the Monitor came back, or new settings
+    $('frame').src = s.url; shownUrl = s.url; shownEpoch = s.epoch;
+  }
+  if (!s.url && shownUrl) { $('frame').removeAttribute('src'); shownUrl = null; }
+  $('frame').hidden = !shownUrl;
+  $('status').hidden = !!showing;
+  $('foot').hidden = !!showing;
+  if (!showing) {
+    const key = JSON.stringify([s.phase, s.reason, s.setup, s.monitor, s.code, s.ip, s.version]);
+    if (key !== last) { $('status').innerHTML = statusHtml(s); $('foot').innerHTML = foot(s); last = key; }
+  } else last = null;
+}
+async function tick() {
+  try {
+    const r = await fetch('/api/screen', {cache: 'no-store'});
+    if (!r.ok) throw new Error(r.status);
+    misses = 0;
+    apply(await r.json());
+  } catch (e) {
+    if (++misses >= 5 && !shownUrl) apply({phase: 'starting'});   // the TV's own service is (re)starting; a display shown stays
+  }
+}
+tick();
+setInterval(tick, 2000);
+</script>
+</body>
+</html>

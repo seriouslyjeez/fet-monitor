@@ -178,6 +178,43 @@ shows each copy (the edition FeT Monitor follows, or a different file), download
 upload from a laptop when the Pi has no internet. It also links to each publisher's rulebook page. To stop the
 automatic download, add `--no-rulebook-download` to the `ExecStart` line of the service.
 
+
+## 9. A TV display on a plain TV (FeT TV)
+
+FeT Monitor's TV displays (Range Control → TV displays) open in any browser at `http://<Pi address>/<code>`. A TV
+without a browser can show one through a second, small Raspberry Pi running **FeT TV**: it holds nothing secret (no
+FeT Monitor, no database, no passwords except the club WiFi's), so it can sit behind the TV in a public room while
+FeT Monitor stays somewhere safe.
+
+**You need:** a Raspberry Pi **Zero 2 W, 3, 4 or 5** (not the original Pi Zero or Zero W: they cannot run the
+browser), its power supply, a microSD card (8 GB or more), and an HDMI cable (a Pi Zero 2 W needs a mini-HDMI
+adapter). Power the Pi from its own supply: a TV's USB socket is often too weak for a Pi 3 or later.
+
+1. **Make a display** in Range Control → TV displays, if there is none yet, and note its 5-character **code**.
+2. **Write the card** as in steps 1 and 2, but with **`fet-tv-<version>-pi.img.xz`** from the same release.
+3. **Plug in** the card, the HDMI cable (TV on its HDMI input) and then the power. After about a minute the TV shows
+   **Set up this TV display** with a QR code.
+4. **Set it up from a phone:** scan the QR code (or join the WiFi `FeTTV-Setup-XXXX`); the setup page opens by itself
+   (or browse to `http://192.168.4.1/`). Choose the country and time zone, the club WiFi (or a cable; the same
+   network FeT Monitor is on), the **FeT Monitor's address** as Range Control shows it (e.g. `192.168.1.20`; port
+   8080 unless you add another) and the display's **code**. You can also paste the display's whole address
+   (`http://192.168.1.20:8080/K7M2Q`). The picture: 1920 × 1080 suits most TVs; 1280 × 720 for older ones.
+5. **Test and start.** The setup network goes away for up to a minute while the TV joins the WiFi and asks FeT
+   Monitor for the display. When it works, the TV shows the display; that is the confirmation. If not, the setup
+   network comes back: join it again and the page says why (wrong WiFi password, FeT Monitor not answering, no
+   display with that code). If FeT Monitor is simply off for now, **Start anyway**: the TV waits for it.
+
+From then on the TV shows the display every time it is switched on. If FeT Monitor does not answer, the TV says so
+(never a browser error page) and shows the display again as soon as it answers. What the display shows (which
+targets, a scoreboard, which competition, dark or light) is changed in Range Control → TV displays, not on the TV.
+
+**Changing the TV's settings** (another display, a new WiFi password, FeT Monitor moved): switch the Pi off as soon
+as the TV shows its picture, two times in a row; at the third start the setup opens again with the settings it has.
+If the TV finds no network for 3 minutes after it starts, the setup opens by itself.
+
+The Pi writes almost nothing to its card while it runs, so switching it off with the TV is safe. FeT TV does not
+update itself: write the card again with a newer `fet-tv` image when a release mentions FeT TV.
+
 ---
 
 ## Advanced: install on a Raspberry Pi that already runs Raspberry Pi OS
@@ -326,9 +363,10 @@ For someone comfortable with a terminal (Mac or Linux). From the same release's 
     cd ~/Downloads
     echo 'release@fet-monitor namespaces="fet-monitor-release" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICZo2o3OYW8M4gMSQXrY0/dBfgHDD5kQykvSefZcm5te' > signers
     ssh-keygen -Y verify -f signers -I release@fet-monitor -n fet-monitor-release -s IMAGE-SHA256SUMS.sig < IMAGE-SHA256SUMS
-    shasum -a 256 -c IMAGE-SHA256SUMS
+    shasum -a 256 -c --ignore-missing IMAGE-SHA256SUMS
 
-The first command must print `Good "fet-monitor-release" signature`, the second `OK`. If not, do not use the image.
+The first command must print `Good "fet-monitor-release" signature`, the second `OK` for the image you downloaded
+(the list also holds the other image: the FeT Monitor one and the FeT TV one). If not, do not use the image.
 The key line is the same as in step B7; its fingerprint is `SHA256:X50vi9/xw7zvNVO6SyaLsVb7yWCg/Uoe2Yy0am0J6B8`.
 
 ---

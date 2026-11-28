@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FeT TV setup</title>
+<style>
+:root{--bg:#f4f5f7;--card:#fff;--fg:#14171c;--mut:#5d6470;--line:#d9dde3;--pri:#1f5fbf;--bad:#b42318;--ok:#137a3a;--hi:#eef4ff}
+@media (prefers-color-scheme: dark){:root{--bg:#111418;--card:#1a1e24;--fg:#e8eaed;--mut:#9aa1ab;--line:#2c323a;--pri:#6ea2ff;--bad:#ff8a80;--ok:#6fd38f;--hi:#1f2a3a}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+main{max-width:640px;margin:0 auto;padding:16px}h1{font-size:22px;margin:4px 0 12px}h2{font-size:17px;margin:0 0 8px}
+section{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:12px}
+label{display:block;margin:8px 0 3px;font-weight:600}input,select{width:100%;font:inherit;padding:9px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--fg)}
+.row{display:flex;gap:8px}.row>*{flex:1;min-width:0}
+.mut{color:var(--mut);font-size:14px}.bad{color:var(--bad)}.ok{color:var(--ok)}.box{background:var(--hi);border-radius:8px;padding:10px;margin:8px 0}
+button{font:inherit;font-weight:600;padding:11px 14px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--fg);margin-top:10px;width:100%}
+button.pri{background:var(--pri);border-color:var(--pri);color:#fff}.seg{display:flex;gap:6px;flex-wrap:wrap}.seg button{flex:1;margin-top:0;width:auto}
+.seg button.sel{background:var(--pri);border-color:var(--pri);color:#fff}button:disabled{opacity:.5}
+.code{font:700 20px ui-monospace,Menlo,monospace;letter-spacing:.15em;text-transform:uppercase}
+</style>
+</head>
+<body>
+<main id="app"><p class="mut">Loading…</p></main>
+<script>
+'use strict';
+const S = {info: null, f: {screen: '1080p', network: {mode: 'wifi'}, monitor: '', code: ''}, loaded: false, msg: '', busy: false};
+const $ = id => document.getElementById(id);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const SCREEN_LABEL = {'1080p': '1920 × 1080 (most TVs)', '720p': '1280 × 720 (older TVs; lighter for a Pi Zero 2 W)', 'auto': 'Follow the TV (the TV must be on before the Pi)'};
+
+async function call(path, body) {
+  const r = await fetch(path, body === undefined ? {} : {method: 'POST', headers: {'Content-Type': 'application/json', 'X-FET-Setup': '1'}, body: JSON.stringify(body)});
+  return {status: r.status, data: await r.json().catch(() => ({}))};
+}
+function guessZone() { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) { return ''; } }
+
+function networkPart() {
+  const i = S.info, n = S.f.network;
+  const seg = '<div class="seg">' + [['wifi', 'Club WiFi'], ['cable', 'Cable']]
+    .map(([k, l]) => '<button data-mode="' + k + '" class="' + (n.mode === k ? 'sel' : '') + '">' + l + '</button>').join('') + '</div>';
+  if (n.mode === 'cable') {
+    return seg + (i.cable ? '<div class="box">Cable address now: <b>' + esc(i.cable.ip) + '</b></div>'
+      : '<p class="bad">No address on the cable yet: plug it into the club router (a Pi Zero 2 W has no cable socket), then reload this page.</p>');
+  }
+  const none = !i.networks.length, typed = n.typed || none || (n.ssid && !i.networks.some(w => w.ssid === n.ssid));
+  return seg + '<label for="ssid">Club WiFi</label><select id="ssid"><option value="">choose…</option>' +
+    i.networks.map(w => '<option value="' + esc(w.ssid) + '"' + (!typed && w.ssid === n.ssid ? ' selected' : '') + '>' + esc(w.ssid) + (w.secure ? '' : ' (open: not usable)') + ' · ' + w.signal + '%</option>').join('') +
+    '<option value="__other__"' + (typed ? ' selected' : '') + '>Other network (type its name)…</option></select>' +
+    (typed ? '<label for="ssid_typed">Network name (exactly as written, capitals too)</label><input id="ssid_typed" maxlength="32" autocapitalize="none" autocomplete="off" spellcheck="false" value="' + esc(n.ssid || '') + '">' : '') +
+    (none ? '<p class="bad">The TV found no WiFi networks nearby. Type the club WiFi\'s name, or use a cable.</p>'
+      : '<p class="mut">The same network the FeT Monitor is on. Not listed? It may be 5 GHz only: the Pi needs 2.4 GHz (a Pi 4 or 5 can use either).</p>') +
+    '<label for="psk">WiFi password</label><input id="psk" type="password" autocomplete="off" placeholder="' + (keptPsk() ? 'kept (leave empty)' : '') + '" value="' + esc(n.psk || '') + '">';
+}
+function keptPsk() { return S.info.kept_psk && !S.f.network.psk; }
+function missing() {
+  const f = S.f, n = f.network, i = S.info, out = [];
+  if (!f.country) out.push('the country');
+  if (!f.timezone) out.push('the time zone');
+  if (n.mode === 'wifi') {
+    if (!n.ssid) out.push('the club WiFi');
+    const p = n.psk || '';
+    if (!(p.length >= 8 && p.length <= 63) && !keptPsk()) out.push('the WiFi password (8 to 63 characters)');
+  }
+  if (n.mode === 'cable' && !i.cable) out.push('the cable plugged in to the club router');
+  if (!(f.monitor || '').trim()) out.push('the FeT Monitor\'s address');
+  const fromUrl = /\/([A-Za-z0-9]{5})\/?$/.test((f.monitor || '').trim());
+  if (!fromUrl && !/^[A-Za-z0-9]{5}$/.test((f.code || '').trim())) out.push('the display\'s code (5 letters or digits)');
+  return out;
+}
+function startButton() {
+  const need = missing(), wifi = S.f.network.mode === 'wifi';
+  return '<button class="pri" id="start"' + (S.busy || need.length ? ' disabled' : '') + '>Test and start</button>' +
+    (S.info.anyway ? '<button id="anyway"' + (S.busy || need.length ? ' disabled' : '') + '>Start anyway (the TV waits for the FeT Monitor)</button>' : '') +
+    '<p class="mut" id="need">' + (need.length ? 'Still needed: ' + need.map(esc).join('; ') + '.' : wifi ? 'The setup network goes away for up to a minute while the TV tries the WiFi and the FeT Monitor. ' +
+      'If it works, the TV shows the display (that is all: this page then has nothing more to say). If not, <b>' + esc(S.info.setup_ssid) + '</b> comes back: join it again and reopen this page to see why.' : '') + '</p>';
+}
+function form() {
+  const i = S.info, f = S.f, zone = f.timezone || (i.zones.includes(guessZone()) ? guessZone() : '');
+  if (zone && !f.timezone) f.timezone = zone;
+  return '<h1>Set up this TV display</h1>' +
+    (i.error ? '<p class="bad">' + esc(i.error) + '</p>' : '') +
+    '<section><h2>Where</h2><div class="row"><div><label for="country">Country</label><select id="country"><option value="">choose…</option>' +
+    i.countries.map(c => '<option value="' + c.code + '"' + (f.country === c.code ? ' selected' : '') + '>' + esc(c.name) + '</option>').join('') + '</select></div>' +
+    '<div><label for="tz">Time zone</label><select id="tz"><option value="">choose…</option>' + i.zones.map(z => '<option' + (zone === z ? ' selected' : '') + '>' + esc(z) + '</option>').join('') + '</select></div></div></section>' +
+    '<section><h2>Network</h2>' + networkPart() + '</section>' +
+    '<section><h2>What it shows</h2><label for="monitor">FeT Monitor\'s address</label>' +
+    '<input id="monitor" inputmode="url" autocapitalize="none" autocomplete="off" spellcheck="false" placeholder="192.168.1.20" value="' + esc(f.monitor) + '">' +
+    '<p class="mut">As Range Control shows it. Port ' + i.default_port + ' unless you add another (192.168.1.20:80). You can also paste the display\'s whole address, e.g. http://192.168.1.20:8080/K7M2Q.</p>' +
+    '<label for="code">Display code</label><input id="code" class="code" maxlength="5" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="K7M2Q" value="' + esc(f.code) + '">' +
+    '<p class="mut">Range Control &rarr; TV displays: the 5 characters at the end of a display\'s address.</p></section>' +
+    '<section><h2>Picture</h2>' + Object.keys(SCREEN_LABEL).filter(k => i.screens.includes(k)).map(k =>
+      '<label style="font-weight:400;display:flex;gap:8px;align-items:center"><input type="radio" name="screen" style="width:auto" value="' + k + '"' + (f.screen === k ? ' checked' : '') + '>' + esc(SCREEN_LABEL[k]) + '</label>').join('') +
+    '<p class="mut">A TV that is off when the Pi starts tells it no size; a fixed size works anyway. A change restarts the Pi once.</p></section>' +
+    (S.msg ? '<p class="bad" id="msg">' + esc(S.msg) + '</p>' : '') + startButton();
+}
+function render() {
+  const i = S.info, app = $('app');
+  if (!i) return;
+  if (i.phase === 'testing') { app.innerHTML = '<h1>Trying…</h1><section><p>The setup network is gone for up to a minute. Watch the TV: it shows the display when everything works.</p>' +
+    '<p>If <b>' + esc(i.setup_ssid) + '</b> comes back, join it again and reopen this page: it says what went wrong. Everything you typed is kept.</p></section>'; return; }
+  if (i.phase !== 'setup') { app.innerHTML = '<h1>Done</h1><section><p>The TV is starting its display. This setup network goes away.</p></section>'; return; }
+  app.innerHTML = form();
+}
+function collect() {
+  const f = S.f, v = id => $(id) ? $(id).value : undefined;
+  ['country', 'monitor', 'code'].forEach(k => { const x = v(k); if (x !== undefined) f[k] = x; });
+  if ($('tz')) f.timezone = v('tz');
+  const r = document.querySelector('input[name=screen]:checked'); if (r) f.screen = r.value;
+  const n = f.network;
+  if (n.mode === 'wifi' && $('ssid')) {
+    const pick = v('ssid');
+    n.typed = pick === '__other__';
+    n.ssid = n.typed ? ($('ssid_typed') ? v('ssid_typed') : '') : pick;
+    if ($('psk')) n.psk = v('psk');
+  }
+  remember();
+}
+let saveTimer;
+function body() { return Object.assign({}, S.f, {clock_ms: Date.now(), network: {mode: S.f.network.mode, ssid: S.f.network.ssid, psk: S.f.network.psk}}); }
+function remember() {                          // kept on the TV as it is typed (no password: that goes with Start)
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => call('/api/draft', Object.assign(body(), {network: {mode: S.f.network.mode, ssid: S.f.network.ssid}})).catch(() => {}), 600);
+}
+function adopt(d) {                            // what was typed before, else the TV's settings now
+  if (!d) return;
+  ['country', 'timezone', 'screen', 'code'].forEach(k => { if (d[k]) S.f[k] = d[k]; });
+  if (typeof d.monitor === 'string') S.f.monitor = d.monitor;
+  else if (d.monitor && d.monitor.host) S.f.monitor = d.monitor.host + (d.monitor.port !== S.info.default_port ? ':' + d.monitor.port : '');
+  if (d.network && d.network.mode) S.f.network = {mode: d.network.mode, ssid: d.network.ssid || ''};
+}
+async function refresh() {
+  const r = await call('/api/info').catch(() => null);
+  if (r && r.status === 200) {
+    if (S.info && S.info.phase === 'setup') collect();
+    S.info = r.data;
+    if (!S.loaded) { adopt(r.data.saved); adopt(r.data.draft); S.loaded = true; }
+    render();
+  }
+}
+async function go(anyway) {
+  collect();
+  S.msg = ''; S.busy = true; render();
+  const r = await call('/api/start', {settings: body(), anyway}).catch(() => null);
+  S.busy = false;
+  if (!r || r.status !== 200) S.msg = (r && r.data.error) || 'no answer from the TV';
+  S.f.network.psk = '';                        // kept on the TV now
+  return refresh();
+}
+document.addEventListener('click', e => {
+  const el = e.target.closest('button');
+  if (!el) return;
+  e.preventDefault();
+  collect();
+  if (el.dataset.mode) { S.f.network.mode = el.dataset.mode; remember(); return render(); }
+  if (el.id === 'start') return go(false);
+  if (el.id === 'anyway') return go(true);
+});
+document.addEventListener('change', e => { if (['ssid', 'country', 'tz'].includes(e.target.id) || e.target.name === 'screen') { collect(); render(); } });
+document.addEventListener('input', () => {     // typing: what is still needed, and the buttons, without redrawing the field
+  if (!S.info || !$('start')) return;
+  collect();
+  const fresh = document.createElement('div'); fresh.innerHTML = startButton();
+  $('start').disabled = fresh.querySelector('#start').disabled; $('need').innerHTML = fresh.querySelector('#need').innerHTML;
+  if ($('anyway')) $('anyway').disabled = $('start').disabled;
+});
+refresh();
+setInterval(() => { if (S.info && S.info.phase !== 'setup') refresh(); }, 3000);
+</script>
+</body>
+</html>

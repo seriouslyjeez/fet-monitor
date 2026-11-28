@@ -1,0 +1,31 @@
+[Unit]
+Description=FeT TV: the screen (Chromium full screen, in cage, on the HDMI port)
+# cage: a Wayland compositor for one full-screen program, on tty1 with a login session of its own (user fet-tv, no
+# password, no shell). python3 -m fettv kiosk waits for FeT TV's kiosk page, then becomes Chromium showing it.
+After=fet-tv.service systemd-user-sessions.service
+Wants=fet-tv.service
+Conflicts=getty@tty1.service
+
+[Service]
+User=fet-tv
+PAMName=login
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+StandardInput=tty-fail
+StandardOutput=journal
+StandardError=journal
+UtmpIdentifier=tty1
+UtmpMode=user
+WorkingDirectory=/opt/fet-tv
+Environment=PYTHONPATH=/opt/fet-tv
+Environment=PYTHONDONTWRITEBYTECODE=1
+# cage starts without a keyboard or mouse (a TV has neither)
+Environment=WLR_LIBINPUT_NO_DEVICES=1
+ExecStart=/usr/bin/cage -s -d -- /usr/bin/python3 -m fettv kiosk
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

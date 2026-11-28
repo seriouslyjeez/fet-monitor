@@ -1,0 +1,8 @@
+python3
+network-manager
+dnsmasq-base
+rfkill
+iw
+cage
+chromium
+fonts-dejavu-core

@@ -1,0 +1,20 @@
+[Unit]
+Description=FeT TV: the setup network when needed, then the FeT Monitor's TV display
+# python3 -m fettv run: no settings, three quick starts, or no network 3 minutes after the start -> the open setup
+# network "FeTTV-Setup-XXXX" with the setup page (port 80); then it asks the FeT Monitor for the display every 15 s and
+# tells the screen (fet-tv-kiosk.service) what to show, on 127.0.0.1:8090. Root: it changes the network, the country,
+# the time zone and the picture size (cmdline.txt).
+After=NetworkManager.service
+Wants=NetworkManager.service
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/fet-tv
+Environment=PYTHONPATH=/opt/fet-tv
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 -m fettv run
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

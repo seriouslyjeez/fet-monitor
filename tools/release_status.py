@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parent.parent
 # product: (tag prefix, file and pattern of its version, paths whose changes need a new release)
 PRODUCTS = {
     "FeT Monitor (server)": ("v", "fetserver/__init__.py", r'^__version__ = "([0-9.]+)"',
-                             ["fetserver", "fetcore", "deploy", "image", "install.sh", "bin"]),
+                             ["fetserver", "fetsetup", "fettv", "fetcore", "deploy", "image", "install.sh", "bin"]),
     "FeT Bridge (ESP-01)": ("fw-", "firmware/fet_bridge/src/platform/build_config.h", r'^#define FET_FW_VERSION "([0-9.]+)"$',
                             ["firmware/fet_bridge"]),
     "FeT target (Mega)": ("tgt-", "firmware/target/mega/fet_target_mega/fet_target_mega.ino", r'^#define FW_VERSION "([0-9.]+)"',

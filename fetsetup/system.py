@@ -204,9 +204,10 @@ class System:
         ip, prefix = addr.split("/", 1)
         return {"ip": ip, "prefix": int(prefix), "gateway": gw, "dns": dns}
 
-    def try_wifi(self, ssid: str, psk: str, wait_s: int = 40) -> dict:
+    def try_wifi(self, ssid: str, psk: str, wait_s: int = 40, while_up: Optional[Callable[[], dict]] = None) -> dict:
         """Join the club WiFi for a moment (the setup AP must be down): {"ok": True, "lease": {...}} or
-        {"ok": False, "why": reason}. The trial connection is removed afterwards."""
+        {"ok": False, "why": reason}. The trial connection is removed afterwards. while_up: asked while joined (FeT TV
+        asks the Monitor); its answer comes back as "while_up"."""
         self._delete("fet-test")
         self.radio_on()
         try:
@@ -218,7 +219,9 @@ class System:
             if code != 0:
                 return {"ok": False, "why": why(out)}
             got = self.lease(WIFI)
-            return {"ok": True, "lease": got} if got else {"ok": False, "why": "joined, but the router gave no address (DHCP)"}
+            if not got:
+                return {"ok": False, "why": "joined, but the router gave no address (DHCP)"}
+            return {"ok": True, "lease": got, "while_up": while_up()} if while_up else {"ok": True, "lease": got}
         finally:
             self.run(["nmcli", "connection", "down", "fet-test"], check=False, timeout=20)
             self._delete("fet-test")

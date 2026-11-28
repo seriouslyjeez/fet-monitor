@@ -1,10 +1,11 @@
 # FeT Monitor quick start
 
-Three short guides for a club volunteer. Each fits on a page; the full details are in [INSTALL.md](INSTALL.md).
+Four short guides for a club volunteer. Each fits on a page; the full details are in [INSTALL.md](INSTALL.md).
 
 1. [FeT Monitor on the range in 30 minutes](#1-fet-monitor-on-the-range-in-30-minutes)
 2. [Your first target](#2-your-first-target)
 3. [Linking the range to deepTENS](#3-linking-the-range-to-deeptens)
+4. [A TV display on a plain TV](#4-a-tv-display-on-a-plain-tv)
 
 ---
 
@@ -68,3 +69,18 @@ Shooting never waits for the internet: what is for deepTENS waits on the Pi whil
 3. On a phone or computer with internet, open the address it shows (or scan the code), sign in as the Range Manager,
    choose your range (or create it), and enter the code.
 4. FeT Monitor says **Linked**. On deeptens.com, give your members their roles: Match Director, Range Officer, Coach.
+
+## 4. A TV display on a plain TV
+
+A TV with an HDMI socket and no browser shows a TV display through a second Raspberry Pi (Zero 2 W, 3, 4 or 5)
+running **FeT TV**. It holds nothing secret, so it can stay behind the TV; FeT Monitor stays where it is.
+
+1. In **Range Control → TV displays**, make a display and note its 5-character **code**.
+2. Write **`fet-tv-<version>-pi.img.xz`** (same release page as FeT Monitor) to a card, put it in the Pi, connect the
+   TV by HDMI and switch on. The TV shows **Set up this TV display** with a QR code.
+3. Scan the QR code with a phone (it joins `FeTTV-Setup-XXXX`); the setup page opens. Choose the club WiFi, type
+   FeT Monitor's address (e.g. `192.168.1.20`) and the code, and press **Test and start**.
+4. The TV shows the display. Every time it is switched on afterwards, it comes back to it by itself.
+
+To change its settings later, switch the Pi off as soon as the TV shows its picture, two times in a row; the third
+start opens the setup again. Details: [INSTALL.md section 9](INSTALL.md#9-a-tv-display-on-a-plain-tv-fet-tv).

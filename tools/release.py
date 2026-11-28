@@ -15,8 +15,9 @@ esp32    : the FeT target firmware for the ESP32 board, dist/target-firmware/fet
            image, fet_target_esp32.ino.merged.bin) -> dist/esp32-<ver>/
 display  : FeT Display for the CYD, dist/display/fet-display-<ver>.bin (firmware/display/micropython/build.py: one image
            with MicroPython, the display and fetcore, flashed at 0x1000) -> dist/display-<ver>/
-image    : the SD card image GitHub Actions built for server release v<ver> (.github/workflows/image.yml): downloads it
-           and its IMAGE-SHA256SUMS, checks the hash here, signs -> IMAGE-SHA256SUMS.sig, uploads that (with --publish)
+image    : the SD card images GitHub Actions built for server release v<ver> (.github/workflows/image.yml: FeT Monitor's
+           and FeT TV's): downloads them and their IMAGE-SHA256SUMS, checks each hash here, signs -> IMAGE-SHA256SUMS.sig,
+           uploads that (with --publish)
 
 Each folder gets SHA256SUMS and SHA256SUMS.sig (ssh-keygen -Y sign with your release key; it asks for the key's
 passphrase), and the signature is checked against fetserver/release_signers before anything is published. Without
@@ -186,25 +187,31 @@ def display(args) -> tuple:
 
 
 def image(a) -> int:
-    """Sign the image the workflow attached to release v<version>, after checking its hash on this computer."""
+    """Sign the images the workflow attached to release v<version> (FeT Monitor, and FeT TV for releases that have it), after
+    checking each one's hash on this computer: IMAGE-SHA256SUMS must list the FeT Monitor image and nothing but these two."""
     if not a.version or not re.fullmatch(r"\d+\.\d+\.\d+", a.version):
         sys.exit("image: give the server version, e.g. 0.6.30")
-    tag, name = f"v{a.version}", f"fet-monitor-{a.version}-pi.img.xz"
+    tag = f"v{a.version}"
+    monitor, tv = f"fet-monitor-{a.version}-pi.img.xz", f"fet-tv-{a.version}-pi.img.xz"
     folder = ROOT / "dist" / f"image-{a.version}"
     shutil.rmtree(folder, ignore_errors=True)
     folder.mkdir(parents=True)
-    print(f"Downloading {name} and IMAGE-SHA256SUMS from {tag} (the image is large)...")
-    subprocess.run(["gh", "release", "download", tag, "-p", name, "-p", "IMAGE-SHA256SUMS", "-D", str(folder)], check=True)
+    subprocess.run(["gh", "release", "download", tag, "-p", "IMAGE-SHA256SUMS", "-D", str(folder)], check=True)
     sums = folder / "IMAGE-SHA256SUMS"
     listed = parse_sums(sums.read_bytes())
-    if set(listed) != {name}:
-        sys.exit(f"IMAGE-SHA256SUMS should list exactly {name}; it lists {sorted(listed)}")
-    h = hashlib.sha256()
-    with open(folder / name, "rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    if h.hexdigest() != listed[name]:
-        sys.exit(f"{name}: its SHA-256 here does not match IMAGE-SHA256SUMS: not signed")
+    if monitor not in listed or not set(listed) <= {monitor, tv}:
+        sys.exit(f"IMAGE-SHA256SUMS should list {monitor} (and {tv}); it lists {sorted(listed)}")
+    names = sorted(listed)
+    print(f"Downloading {', '.join(names)} from {tag} (the images are large)...")
+    subprocess.run(["gh", "release", "download", tag, *[x for n in names for x in ("-p", n)], "-D", str(folder)], check=True)
+    for name in names:
+        h = hashlib.sha256()
+        with open(folder / name, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+        if h.hexdigest() != listed[name]:
+            sys.exit(f"{name}: its SHA-256 here does not match IMAGE-SHA256SUMS: not signed")
+        print(f"  {name}: matches")
     sign(sums, Path(a.key))
     cmd = ["gh", "release", "upload", tag, str(sums.with_name(sums.name + ".sig")), "--clobber"]
     print("\nChecked and signed. Upload with:\n  " + " ".join(cmd))
