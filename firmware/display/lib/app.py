@@ -14,6 +14,7 @@ import config
 import http
 import portal
 import ui
+import wifi
 from ili9341 import Screen
 from xpt2046 import Touch
 
@@ -27,6 +28,7 @@ qb = config.QuickBoot()
 quick = qb.on_boot()
 sta = network.WLAN(network.STA_IF)
 sta.active(True)
+wifi.awake(sta)                                         # the radio awake, 802.11b/g (lib/wifi.py)
 mac = "".join("%02x" % b for b in sta.config("mac"))
 HW_ID = "cyd-" + mac[-6:]
 FOOTER = "FeT Display %s  %s" % (VERSION, HW_ID)
@@ -79,12 +81,15 @@ def join(cfg):
     """Joined the WiFi (True), or the person chose Set up (False)."""
     while True:
         page.show([("JOINING WIFI", 2, ui.FG), (cfg["ssid"], 2, ui.GOOD)], [("SET UP", "setup")], footer=FOOTER)
+        wifi.awake(sta)
         sta.connect(cfg["ssid"], cfg["password"])
         t0 = time.ticks_ms()
         while not sta.isconnected() and time.ticks_diff(time.ticks_ms(), t0) < 25_000:
             if page.wait(200, tick) == "setup":
                 return False
         if sta.isconnected():
+            wifi.awake(sta)                            # again once joined, as the targets do
+            print("wifi: joined,", wifi.signal_text(sta))
             return True
         st = sta.status()
         why = {network.STAT_WRONG_PASSWORD: "wrong password", network.STAT_NO_AP_FOUND: "network not found"}.get(st, "no answer")
@@ -104,7 +109,8 @@ def paired(cfg):
     import qr
     import target
 
-    cl = client.Client(cfg["server"], HW_ID, VERSION, cfg.get("token"), secure=bool(cfg.get("home")) and not cfg.get("plain_http"))
+    cl = client.Client(cfg["server"], HW_ID, VERSION, cfg.get("token"), secure=bool(cfg.get("home")) and not cfg.get("plain_http"),
+                       rssi=lambda: wifi.rssi(sta))
     boot = machine.Pin(0, machine.Pin.IN, machine.Pin.PULL_UP)
     st = {"v": None, "at": 0, "done": False, "problem": None, "dirty": True, "screen": "target", "buttons": [],
           "dismissed": False, "drawn": (None, None, None, None), "kp": None,
@@ -173,8 +179,8 @@ def paired(cfg):
             return
         if v is None:
             if st["problem"]:
-                page.show([("CAN'T REACH", 2, ui.BAD), ("FeT Monitor " + cfg["server"], 2, ui.FG), (st["problem"][:38], 1, ui.WARN)],
-                          footer=FOOTER)
+                page.show([("CAN'T REACH", 2, ui.BAD), ("FeT Monitor " + cfg["server"], 2, ui.FG), (st["problem"][:38], 1, ui.WARN),
+                           (wifi.signal_text(sta), 1, ui.DIM)], footer=FOOTER)
             else:
                 page.show([("CONNECTING", 2, ui.FG), ("FeT Monitor " + cfg["server"], 2, ui.DIM)], footer=FOOTER)
             st["buttons"], st["drawn"] = [], ("page", None, None, None)
@@ -415,6 +421,7 @@ def kit_mode(cfg):
             sta.config(reconnects=-1)                    # keep trying in the background
         except (ValueError, OSError):
             pass
+        wifi.awake(sta)
         sta.connect(cfg["ssid"], cfg["password"])
     up = Uptime()
     clock = {"set": False}
@@ -616,15 +623,18 @@ def reach(cfg):
     """Check that FeT Monitor answers; then show it. False: the person chose Set up."""
     host, _, port = cfg["server"].partition(":")
     while True:
+        page.show([("CONNECTING", 2, ui.FG), ("FeT Monitor " + cfg["server"], 2, ui.DIM), (wifi.signal_text(sta), 1, ui.DIM)],
+                  footer=FOOTER)
         try:
-            st, body = http.request("GET", host, int(port), "/api/v1/health", timeout=5)
+            st, body = http.health(host, int(port))     # 3 tries, 8 s each
             ok = st == 200 and body and body.get("ok")
             if ok:
                 return True
             lines = [("FeT Monitor answered %d" % st, 2, ui.WARN), (cfg["server"], 2, ui.FG)]
         except OSError as exc:
             ok = False
-            lines = [("CAN'T REACH", 2, ui.BAD), ("FeT Monitor " + cfg["server"], 2, ui.FG), (str(exc)[:38], 1, ui.WARN)]
+            lines = [("CAN'T REACH", 2, ui.BAD), ("FeT Monitor " + cfg["server"], 2, ui.FG), (str(exc)[:38], 1, ui.WARN),
+                     (wifi.signal_text(sta), 1, ui.DIM)]
         page.show(lines, [("TRY AGAIN", "again"), ("SET UP", "setup")], footer=FOOTER)
         if page.wait(30_000, tick) == "setup":
             return False

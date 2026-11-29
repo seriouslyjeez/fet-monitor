@@ -57,6 +57,23 @@ def request(method, host, port, path, body=None, headers=None, timeout=10):
         s.close()
 
 
+
+def health(host, port, tries=3, timeout=8, pause_ms=1000, sleep_ms=None):
+    """FeT Monitor's /api/v1/health, tried up to `tries` times (a first connection just after joining the WiFi can be
+    lost: user 2026-11-29, "[Errno 116] ETIMEDOUT" on every lane display at a range). (status, body) of the first
+    answer; the last OSError when none came."""
+    if sleep_ms is None:
+        import time
+        sleep_ms = time.sleep_ms
+    for i in range(tries):
+        try:
+            return request("GET", host, port, "/api/v1/health", timeout=timeout)
+        except OSError:
+            if i == tries - 1:
+                raise
+            sleep_ms(pause_ms)
+
+
 _ctx = None
 
 
