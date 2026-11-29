@@ -711,6 +711,10 @@ assert.strictEqual(count(tvTargets(D.targets, [], {}), /class="card/g), D.target
   assert(!tab.includes('<img src=x'), 'target names escaped');
   assert(tab.includes('(replaces &lt;b&gt;Front&lt;/b&gt;)'), 'a target that has a display says it will be replaced');
   assert(tab.includes('cyd-7e08f8 · 0.1.0') && tab.includes('livedot on'), 'the display, its version, online');
+  assert(!tab.includes('WiFi signal'), 'no signal sent (FeT Display before 0.2.3): no line');
+  const sig = r => X.laneDisplaysTab({ldisp: {displays: [Object.assign({}, d1, {rssi: r})], waiting: 0}, data: {targets: D.targets}});
+  assert(sig(-64).includes('WiFi signal</span><span class="num">-64 dBm</span>') && !sig(-64).includes('weak'), 'the signal');
+  assert(sig(-71).includes('-71 dBm <span class="bad">weak</span>') && !sig(-70).includes('weak'), 'below -70 dBm: weak (as for targets)');
   assert(new RegExp('data-act="rcldmove" data-id="' + d1.id + '" disabled').test(tab), 'Move waits for another target');
   const moved = X.laneDisplaysTab({ldisp: L, data: {targets: D.targets}, ldmv: {[d1.id]: 'lane-3'}});
   assert(!new RegExp('data-act="rcldmove" data-id="' + d1.id + '" disabled').test(moved) && /value="lane-3" selected/.test(moved), 'another target chosen: Move');

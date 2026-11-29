@@ -61,6 +61,15 @@ def _hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
+def _rssi(v) -> Optional[int]:
+    """A WiFi signal in dBm from a header ("-67"), or None when it is not one."""
+    try:
+        n = int(v)
+    except (TypeError, ValueError):
+        return None
+    return n if -127 <= n < 0 else None
+
+
 def norm_code(code) -> str:
     """A pairing code as typed (any case, spaces or a dash allowed), or DisplayError."""
     s = "".join(ch for ch in str(code or "") if ch not in " -").upper()
@@ -104,7 +113,7 @@ class LaneDisplays:
         self.db = core.db
         self.lock = threading.Lock()
         self.pending: Dict[str, dict] = {}          # code -> {"hash", "hw_id", "fw", "expires_ms"}
-        self.seen: Dict[int, dict] = {}             # display id -> {"ms", "fw", "ip"} (memory only)
+        self.seen: Dict[int, dict] = {}             # display id -> {"ms", "fw", "ip", "rssi"} (memory only)
 
     def _pub(self):
         self.core.hub.publish({"type": "lane_display"})
@@ -227,7 +236,7 @@ class LaneDisplays:
         return {"id": r["id"], "name": r["name"], "hw_id": r["hw_id"], "device_id": r["device_id"],
                 "target_name": (t["name"] if t and t["name"] else r["device_id"]), "lane": t["lane"] if t else None,
                 "last_seen_ms": s.get("ms"), "online": bool(s.get("ms")) and now - s["ms"] <= (MAX_WAIT_S + 30) * 1000,
-                "fw": s.get("fw"), "ip": s.get("ip"), "created_ms": r["created_ms"]}
+                "fw": s.get("fw"), "ip": s.get("ip"), "rssi": s.get("rssi"), "created_ms": r["created_ms"]}
 
     def list(self) -> dict:
         now = self.core.now_ms()
@@ -237,8 +246,9 @@ class LaneDisplays:
         return {"displays": [self._row_view(r) for r in rows], "waiting": waiting}
 
     # ---------------------------------------------------------------------------------------------- the display
-    def auth(self, token, fw=None, ip=None):
-        """The display's row for a token, or NotAssigned ("pending": Range Control has not typed its code yet)."""
+    def auth(self, token, fw=None, ip=None, rssi=None):
+        """The display's row for a token, or NotAssigned ("pending": Range Control has not typed its code yet). rssi: the
+        X-FET-Display-RSSI header (dBm, FeT Display 0.2.3+), kept when a request has none."""
         if not isinstance(token, str) or not token.startswith("fetd_") or len(token) > 80:
             raise NotAssigned("none")
         h = _hash(token)
@@ -249,7 +259,8 @@ class LaneDisplays:
                 waiting = any(p["hash"] == h and p["expires_ms"] > now for p in self.pending.values())
             raise NotAssigned("pending" if waiting else "none")
         prev = self.seen.get(r["id"], {})
-        self.seen[r["id"]] = {"ms": now, "fw": fw if isinstance(fw, str) and FW_RE.match(fw) else prev.get("fw"), "ip": ip}
+        self.seen[r["id"]] = {"ms": now, "fw": fw if isinstance(fw, str) and FW_RE.match(fw) else prev.get("fw"), "ip": ip,
+                              "rssi": _rssi(rssi) if _rssi(rssi) is not None else prev.get("rssi")}
         return r
 
     @staticmethod
@@ -309,14 +320,14 @@ class LaneDisplays:
         out["rev"] = hashlib.sha256(json.dumps(_stable(out), sort_keys=True).encode()).hexdigest()[:16]
         return out
 
-    def wait_view(self, token, rev=None, wait_s: float = 0, fw=None, ip=None, stopping: Callable[[], bool] = lambda: False) -> dict:
+    def wait_view(self, token, rev=None, wait_s: float = 0, fw=None, ip=None, rssi=None, stopping: Callable[[], bool] = lambda: False) -> dict:
         """The view, as soon as its rev differs from the one given, or after wait_s seconds (at most MAX_WAIT_S)."""
         wait_s = max(0.0, min(float(wait_s or 0), MAX_WAIT_S))
         q = self.core.hub.subscribe() if wait_s and rev else None
         try:
             deadline = time.monotonic() + wait_s
             while True:
-                out = self.view(self.auth(token, fw, ip))
+                out = self.view(self.auth(token, fw, ip, rssi))
                 left = deadline - time.monotonic()
                 if q is None or out["rev"] != rev or left <= 0 or stopping():
                     return out
@@ -330,9 +341,9 @@ class LaneDisplays:
             if q is not None:
                 self.core.hub.unsubscribe(q)
 
-    def act(self, token, payload: dict, ip=None) -> dict:
+    def act(self, token, payload: dict, ip=None, rssi=None) -> dict:
         """One of the display's buttons; then the view."""
-        r = self.auth(token, ip=ip)
+        r = self.auth(token, ip=ip, rssi=rssi)
         did = r["device_id"]
         action = payload.get("action") if isinstance(payload, dict) else None
         if action not in ACTIONS:

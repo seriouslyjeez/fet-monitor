@@ -147,6 +147,19 @@ class Pairing(Base):
         self.clock.t += 120_000
         self.assertFalse(self.ld.list()["displays"][0]["online"], "not seen for 2 minutes")
 
+    def test_the_wifi_signal_the_display_sends(self):
+        """FeT Display 0.2.3+ sends its WiFi signal (user 2026-11-29: lane displays timing out at a range): Range Control
+        shows the last one; a request without one (or with nonsense) keeps it."""
+        tok = self.paired("lane-1", "cyd-a")
+        self.assertIsNone(self.ld.list()["displays"][0]["rssi"], "an older display sends none")
+        self.ld.auth(tok, rssi="-67")
+        self.assertEqual(self.ld.list()["displays"][0]["rssi"], -67)
+        for bad in (None, "", "x", "0", "5", "-128", "-67.5"):
+            self.ld.auth(tok, rssi=bad)
+            self.assertEqual(self.ld.list()["displays"][0]["rssi"], -67, bad)
+        self.ld.auth(tok, rssi="-127")
+        self.assertEqual(self.ld.list()["displays"][0]["rssi"], -127)
+
 
 class View(Base):
     def test_shots_scores_and_totals(self):
@@ -361,7 +374,7 @@ class Http(unittest.TestCase):
         st, body, _ = self.req("/api/v1/admin/lane-displays", approve, {"X-FET-Admin": "1"})
         self.assertEqual((st, body["displays"][0]["hw_id"]), (200, "cyd-7e08f8"))
         self.cookie = None
-        st, v, _ = self.req("/api/v1/display/view", headers=dict(bearer, **{"X-FET-Display-FW": "0.1.1"}))
+        st, v, _ = self.req("/api/v1/display/view", headers=dict(bearer, **{"X-FET-Display-FW": "0.1.1", "X-FET-Display-RSSI": "-71"}))
         self.assertEqual((st, v["target"]["device_id"]), (200, "lane-1"))
         self.assertEqual(self.req("/api/v1/display/view?wait=x", headers=bearer)[0], 400)
         threading.Timer(0.3, lambda: self.core.handle_events({"device_id": "lane-1", "boot_count": 1, "uptime_ms": 1, "events": [
@@ -377,7 +390,7 @@ class Http(unittest.TestCase):
         st, _, h = self.req("/api/v1/admin/login", {"password": "range-pass"}, {"X-FET-Admin": "1"})
         self.cookie = h["Set-Cookie"].split(";")[0]
         st, lst, _ = self.req("/api/v1/admin/lane-displays", headers={"X-FET-Admin": "1"})
-        self.assertEqual((st, lst["displays"][0]["fw"]), (200, "0.1.1"), "the version the display sends")
+        self.assertEqual((st, lst["displays"][0]["fw"], lst["displays"][0]["rssi"]), (200, "0.1.1", -71), "the version and the signal the display sends")
         did = lst["displays"][0]["id"]
         self.assertEqual(self.req("/api/v1/admin/lane-displays/%d" % did, {"name": "Front"}, {"X-FET-Admin": "1"})[1]["displays"][0]["name"], "Front")
         self.assertEqual(self.req("/api/v1/admin/lane-displays/%d/delete" % did, {}, {"X-FET-Admin": "1"})[0], 200)

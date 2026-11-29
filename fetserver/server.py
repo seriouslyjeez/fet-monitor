@@ -1050,7 +1050,7 @@ class Handler(BaseHTTPRequestHandler):
             ld = core.lane_displays
             return self._lane_display(lambda: ld.wait_view(self._bearer(), q.get("rev", [None])[0], wait,
                                                            fw=self.headers.get("X-FET-Display-FW"), ip=self.client_address[0],
-                                                           stopping=lambda: self.server.stopping))
+                                                           rssi=self.headers.get("X-FET-Display-RSSI"), stopping=lambda: self.server.stopping))
         if url.path == "/api/v1/faces":                # public: the target faces (fetcore/faces.py)
             return self._send(200, {"faces": [F.view(f) for f in F.FACES.values()], "default": F.DEFAULT_FACE})
         if url.path == "/api/v1/rulebooks":            # public: the rulebooks, their local copies and the publishers' pages
@@ -1203,7 +1203,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._lane_display(lambda: core.lane_displays.pair(payload.get("hw_id"), payload.get("fw")))
         if url.path == "/api/v1/display/action":       # a lane display's button (its token)
             payload = self._read_json()
-            return self._lane_display(lambda: core.lane_displays.act(self._bearer(), payload, ip=self.client_address[0]))
+            return self._lane_display(lambda: core.lane_displays.act(self._bearer(), payload, ip=self.client_address[0],
+                                                                                 rssi=self.headers.get("X-FET-Display-RSSI")))
         if url.path == "/api/v1/signin/offline":
             if not self._admin_request_ok():
                 self.rfile.read(min(int(self.headers.get("Content-Length", "0") or 0), MAX_BODY))

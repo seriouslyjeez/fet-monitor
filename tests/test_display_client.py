@@ -22,7 +22,7 @@ sys.path.insert(0, %r)
 import client
 
 async def main():
-    c = client.Client("127.0.0.1:%d", "cyd-test01", "0.1.0")
+    c = client.Client("127.0.0.1:%d", "cyd-test01", "0.1.0", rssi=lambda: -64)
     code = await c.pair()
     print("CODE", code)
     while True:
@@ -79,6 +79,7 @@ class ClientUnderMicroPython(unittest.TestCase):
         core.lane_displays.approve(line.split()[1], "lane-1")
         out = proc.stdout.readline()
         self.assertEqual(out.split(), ["TARGET", "lane-1", "0"])
+        self.assertEqual(core.lane_displays.list()["displays"][0]["rssi"], -64, "the WiFi signal goes with each request")
         time.sleep(0.5)                                          # it waits on the long poll
         core.handle_events({"device_id": "lane-1", "boot_count": 1, "uptime_ms": 1, "events": [
             {"seq": 1, "type": "shot", "uptime_ms": 1, "raw": '{"shot":1, "miss":0, "x":1.00, "y":0.50, "N":1, "E":2, "S":3, "W":0}'}]})

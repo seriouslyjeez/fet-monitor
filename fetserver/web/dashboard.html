@@ -752,6 +752,7 @@ function laneDisplaysTab(rc) {                    // Range Control → Lane disp
     return '<li><div class="dvtop"><span class="lmain"><b>' + esc(d.name) + '</b><span class="mut">' + esc(ldTargetLabel({lane: d.lane, device_id: d.device_id}, d.target_name)) + '</span></span>' +
       '<span class="st"><span class="livedot' + (d.online ? ' on' : '') + '" aria-hidden="true"></span>' + (d.online ? 'Online' : d.last_seen_ms ? 'Last seen ' + esc(ago(new Date(d.last_seen_ms).toISOString())) + ' ago' : 'Not seen yet') + '</span></div>' +
       '<div class="fact"><span>Display</span><span class="num">' + esc(d.hw_id) + (d.fw ? ' · ' + esc(d.fw) : '') + (d.ip ? ' · ' + esc(d.ip) : '') + '</span></div>' +
+      (d.rssi ? '<div class="fact"><span>WiFi signal</span><span class="num">' + esc(d.rssi) + ' dBm' + (d.rssi < -70 ? ' <span class="bad">weak</span>' : '') + '</span></div>' : '') +
       '<div class="bulk"><select data-ldmv="' + d.id + '" aria-label="Move ' + esc(d.name) + ' to">' + targets.map(t => opt(t, mv, d.id)).join('') + '</select>' +
       '<button data-act="rcldmove" data-id="' + d.id + '"' + (mv === d.device_id ? ' disabled' : '') + '>Move</button>' +
       '<button data-act="rcldname" data-id="' + d.id + '">Rename</button><button class="danger" data-act="rcldrm" data-id="' + d.id + '">Remove</button></div></li>';

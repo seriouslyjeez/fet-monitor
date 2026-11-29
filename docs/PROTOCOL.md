@@ -453,7 +453,9 @@ new display on a target replaces the old; a display paired again leaves its old 
 
 **The view.** `GET /api/v1/display/view?rev=<rev>&wait=<s>`. Without rev it answers at once; with the rev it has, it
 answers as soon as what is drawn changes, or after `wait` seconds (at most 30) with the same view: ask again at once.
-A shot reaches the display as soon as the server has it. Optional header `X-FET-Display-FW: <version>`.
+A shot reaches the display as soon as the server has it. Optional headers `X-FET-Display-FW: <version>` and
+`X-FET-Display-RSSI: <dBm>` (FeT Display 0.2.3+, also on actions: its WiFi signal, a whole negative number; Range
+Control shows the last one, "weak" below -70 dBm).
 `401 {"error": "not assigned", "pairing": "pending"}`: Range Control has not typed the code yet (ask every few
 seconds). `"pairing": "none"`: the token is no display's (removed, replaced, expired, its target removed): pair again.
 200:
