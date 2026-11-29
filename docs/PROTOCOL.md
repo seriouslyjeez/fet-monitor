@@ -455,12 +455,14 @@ new display on a target replaces the old; a display paired again leaves its old 
 answers as soon as what is drawn changes, or after `wait` seconds (at most 30) with the same view: ask again at once.
 A shot reaches the display as soon as the server has it. Optional headers `X-FET-Display-FW: <version>` and
 `X-FET-Display-RSSI: <dBm>` (FeT Display 0.2.3+, also on actions: its WiFi signal, a whole negative number; Range
-Control shows the last one, "weak" below -70 dBm).
+Control shows the last one, "weak" below -70 dBm) and `X-FET-Display-Panel: <6 hex>/<6 hex>` (0.2.4+: its panel's ID
+bytes, RDDID and RDID4, shown in Range Control).
 `401 {"error": "not assigned", "pairing": "pending"}`: Range Control has not typed the code yet (ask every few
 seconds). `"pairing": "none"`: the token is no display's (removed, replaced, expired, its target removed): pair again.
 200:
 
     {"v": 1, "rev", "server_time_ms", "display": {"id", "name"},
+     "invert": "auto" | "on" | "off",                              the panel's inversion, chosen in Range Control (0.2.4+)
      "target": {"device_id", "name", "lane", "online"},
      "athlete": {"public_name", "via", "started_ms"} | null,      the name the athlete chose for public pages, only
      "signin_url": "<deepTENS>/t/…/" | null,                       draw it as a QR code (it changes: redraw on a new rev)

@@ -87,7 +87,7 @@ a.btn.pri{background:var(--accent);color:var(--on-accent);border-color:var(--acc
 .ftag{position:absolute;left:10px;top:10px;font-size:12px;font-weight:600;background:rgba(255,255,255,.92);color:#14202B;border-radius:10px;padding:4px 8px}
 .zseg{display:flex;gap:6px}.zseg button{flex:1;padding:0 6px}.zseg button.sel{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}
 .serchips{display:flex;gap:8px}.serchip{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px;padding:8px 12px;border-radius:12px;background:var(--card);border:1px solid var(--line)}
-.serchip.cur{border:2px solid var(--fg)}button.serchip{font:inherit;color:inherit;text-align:left;cursor:pointer;min-height:44px}.serchips.serwrap{flex-wrap:wrap}.serchips.serwrap .serchip{flex:1 1 30%}.serchip b{font-size:18px}.serchips.serrows{flex-direction:column}.serchips.serrows .serchip{flex:none;flex-direction:row;align-items:center;gap:10px}.serchips.serrows .serchip>.mut:first-child{flex:1}
+.zseg.ldinv{display:flex;margin:6px 0}.zseg.ldinv button{flex:1;min-width:0}.serchip.cur{border:2px solid var(--fg)}button.serchip{font:inherit;color:inherit;text-align:left;cursor:pointer;min-height:44px}.serchips.serwrap{flex-wrap:wrap}.serchips.serwrap .serchip{flex:1 1 30%}.serchip b{font-size:18px}.serchips.serrows{flex-direction:column}.serchips.serrows .serchip{flex:none;flex-direction:row;align-items:center;gap:10px}.serchips.serrows .serchip>.mut:first-child{flex:1}
 .shotgrid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
 .sg{display:flex;align-items:center;justify-content:center;gap:5px;min-height:38px;border-radius:10px;background:var(--card);border:1px solid var(--line2);font-size:15px}
 .sg .n{font-size:11px;color:var(--mut)}.sg.last{background:var(--last-bg);color:var(--last-ink);border-color:var(--last-bg)}.sg.m b{color:var(--bad)}.sg.x b::after{content:"x";font-size:11px;margin-left:1px}.sg.e{border-style:dashed;background:transparent}
@@ -753,6 +753,11 @@ function laneDisplaysTab(rc) {                    // Range Control → Lane disp
       '<span class="st"><span class="livedot' + (d.online ? ' on' : '') + '" aria-hidden="true"></span>' + (d.online ? 'Online' : d.last_seen_ms ? 'Last seen ' + esc(ago(new Date(d.last_seen_ms).toISOString())) + ' ago' : 'Not seen yet') + '</span></div>' +
       '<div class="fact"><span>Display</span><span class="num">' + esc(d.hw_id) + (d.fw ? ' · ' + esc(d.fw) : '') + (d.ip ? ' · ' + esc(d.ip) : '') + '</span></div>' +
       (d.rssi ? '<div class="fact"><span>WiFi signal</span><span class="num">' + esc(d.rssi) + ' dBm' + (d.rssi < -70 ? ' <span class="bad">weak</span>' : '') + '</span></div>' : '') +
+      '<div class="fact"><span>Screen colours</span><span class="num mut">' + (d.panel ? 'panel ' + esc(d.panel) : '') + '</span></div>' +
+      '<div class="zseg ldinv" role="group" aria-label="Screen colours of ' + esc(d.name) + '">' +
+      [['auto', 'Automatic'], ['on', 'Inverted'], ['off', 'Not inverted']].map(([k, l]) => '<button data-act="rcldinv" data-id="' + d.id + '" data-v="' + k + '" class="' + ((d.invert || 'auto') === k ? 'sel' : '') + '"' +
+        ((d.invert || 'auto') === k ? ' aria-pressed="true"' : '') + '>' + l + '</button>').join('') + '</div>' +
+      '<p class="mut small">If black and white look swapped on the display, choose the other one (FeT Display 0.2.4 and newer).</p>' +
       '<div class="bulk"><select data-ldmv="' + d.id + '" aria-label="Move ' + esc(d.name) + ' to">' + targets.map(t => opt(t, mv, d.id)).join('') + '</select>' +
       '<button data-act="rcldmove" data-id="' + d.id + '"' + (mv === d.device_id ? ' disabled' : '') + '>Move</button>' +
       '<button data-act="rcldname" data-id="' + d.id + '">Rename</button><button class="danger" data-act="rcldrm" data-id="' + d.id + '">Remove</button></div></li>';
@@ -3671,6 +3676,10 @@ async function rangeAct(el, a) {
       const nm = prompt('Name for ' + d.name + ' (up to 40 characters):', d.name);
       if (nm === null || !nm.trim()) return;
       res = await adminCall('/lane-displays/' + d.id, {name: nm.trim()});
+    }
+    if (a === 'rcldinv' && d) {                  // the screen's colours: the panel's inversion (FeT Display 0.2.4+)
+      if (el.dataset.v === (d.invert || 'auto')) return;
+      res = await adminCall('/lane-displays/' + d.id, {invert: el.dataset.v});
     }
     if (a === 'rcldrm' && d) {
       if (!confirm('Remove ' + d.name + '? It will show "Not assigned" and a new code; type that code here to pair it again.')) return;

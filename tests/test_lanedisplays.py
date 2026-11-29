@@ -160,6 +160,27 @@ class Pairing(Base):
         self.ld.auth(tok, rssi="-127")
         self.assertEqual(self.ld.list()["displays"][0]["rssi"], -127)
 
+    def test_screen_colours_and_the_panel(self):
+        """User 2026-11-29: some CYDs show black and white swapped: Range Control chooses the panel's inversion; the
+        display reports its panel's ID bytes (FeT Display 0.2.4+), so the kinds can be told apart."""
+        tok = self.paired("lane-1", "cyd-a")
+        d = self.ld.list()["displays"][0]
+        self.assertEqual((d["invert"], d["panel"]), ("auto", None))
+        v = self.view(tok)
+        self.assertEqual(v["invert"], "auto")
+        self.ld.change(d["id"], invert="off")
+        v2 = self.view(tok)
+        self.assertEqual(v2["invert"], "off")
+        self.assertNotEqual(v2["rev"], v["rev"], "a new rev: the long poll answers at once")
+        with self.assertRaisesRegex(DisplayError, "auto, on or off"):
+            self.ld.change(d["id"], invert="inverted")
+        self.assertEqual(self.ld.list()["displays"][0]["invert"], "off")
+        self.ld.auth(tok, panel="858552/009341")
+        self.assertEqual(self.ld.list()["displays"][0]["panel"], "858552/009341")
+        for bad in (None, "", "858552", "858552/00934G", "<b>/x", "858552/009341 "):
+            self.ld.auth(tok, panel=bad)
+            self.assertEqual(self.ld.list()["displays"][0]["panel"], "858552/009341", bad)
+
 
 class View(Base):
     def test_shots_scores_and_totals(self):
@@ -374,7 +395,8 @@ class Http(unittest.TestCase):
         st, body, _ = self.req("/api/v1/admin/lane-displays", approve, {"X-FET-Admin": "1"})
         self.assertEqual((st, body["displays"][0]["hw_id"]), (200, "cyd-7e08f8"))
         self.cookie = None
-        st, v, _ = self.req("/api/v1/display/view", headers=dict(bearer, **{"X-FET-Display-FW": "0.1.1", "X-FET-Display-RSSI": "-71"}))
+        st, v, _ = self.req("/api/v1/display/view", headers=dict(bearer, **{"X-FET-Display-FW": "0.1.1", "X-FET-Display-RSSI": "-71",
+                                                                             "X-FET-Display-Panel": "000000/009341"}))
         self.assertEqual((st, v["target"]["device_id"]), (200, "lane-1"))
         self.assertEqual(self.req("/api/v1/display/view?wait=x", headers=bearer)[0], 400)
         threading.Timer(0.3, lambda: self.core.handle_events({"device_id": "lane-1", "boot_count": 1, "uptime_ms": 1, "events": [
@@ -390,7 +412,11 @@ class Http(unittest.TestCase):
         st, _, h = self.req("/api/v1/admin/login", {"password": "range-pass"}, {"X-FET-Admin": "1"})
         self.cookie = h["Set-Cookie"].split(";")[0]
         st, lst, _ = self.req("/api/v1/admin/lane-displays", headers={"X-FET-Admin": "1"})
-        self.assertEqual((st, lst["displays"][0]["fw"], lst["displays"][0]["rssi"]), (200, "0.1.1", -71), "the version and the signal the display sends")
+        self.assertEqual((st, lst["displays"][0]["fw"], lst["displays"][0]["rssi"], lst["displays"][0]["panel"]), (200, "0.1.1", -71, "000000/009341"),
+                         "the version, the signal and the panel the display sends")
+        did0 = lst["displays"][0]["id"]
+        self.assertEqual(self.req("/api/v1/admin/lane-displays/%d" % did0, {"invert": "on"}, {"X-FET-Admin": "1"})[1]["displays"][0]["invert"], "on")
+        self.assertEqual(self.req("/api/v1/admin/lane-displays/%d" % did0, {"invert": "x"}, {"X-FET-Admin": "1"})[0], 400)
         did = lst["displays"][0]["id"]
         self.assertEqual(self.req("/api/v1/admin/lane-displays/%d" % did, {"name": "Front"}, {"X-FET-Admin": "1"})[1]["displays"][0]["name"], "Front")
         self.assertEqual(self.req("/api/v1/admin/lane-displays/%d/delete" % did, {}, {"X-FET-Admin": "1"})[0], 200)

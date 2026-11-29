@@ -823,7 +823,7 @@ class Handler(BaseHTTPRequestHandler):
                     core.lane_displays.remove(int(ld.group(1)))
                     what = "removed"
                 elif ld:
-                    core.lane_displays.change(int(ld.group(1)), payload.get("device_id"), payload.get("name"))
+                    core.lane_displays.change(int(ld.group(1)), payload.get("device_id"), payload.get("name"), payload.get("invert"))
                     what = "changed"
                 else:
                     d = core.lane_displays.approve(payload.get("code"), payload.get("device_id"), payload.get("name"))
@@ -1050,7 +1050,8 @@ class Handler(BaseHTTPRequestHandler):
             ld = core.lane_displays
             return self._lane_display(lambda: ld.wait_view(self._bearer(), q.get("rev", [None])[0], wait,
                                                            fw=self.headers.get("X-FET-Display-FW"), ip=self.client_address[0],
-                                                           rssi=self.headers.get("X-FET-Display-RSSI"), stopping=lambda: self.server.stopping))
+                                                           rssi=self.headers.get("X-FET-Display-RSSI"),
+                                                           panel=self.headers.get("X-FET-Display-Panel"), stopping=lambda: self.server.stopping))
         if url.path == "/api/v1/faces":                # public: the target faces (fetcore/faces.py)
             return self._send(200, {"faces": [F.view(f) for f in F.FACES.values()], "default": F.DEFAULT_FACE})
         if url.path == "/api/v1/rulebooks":            # public: the rulebooks, their local copies and the publishers' pages
@@ -1204,7 +1205,8 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/api/v1/display/action":       # a lane display's button (its token)
             payload = self._read_json()
             return self._lane_display(lambda: core.lane_displays.act(self._bearer(), payload, ip=self.client_address[0],
-                                                                                 rssi=self.headers.get("X-FET-Display-RSSI")))
+                                                                                 rssi=self.headers.get("X-FET-Display-RSSI"),
+                                                                                 panel=self.headers.get("X-FET-Display-Panel")))
         if url.path == "/api/v1/signin/offline":
             if not self._admin_request_ok():
                 self.rfile.read(min(int(self.headers.get("Content-Length", "0") or 0), MAX_BODY))

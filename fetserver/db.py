@@ -568,6 +568,11 @@ MIGRATIONS = [
     -- screen) or "phone" (their phone, through deepTENS: the lane's lease is then the phone's).
     ALTER TABLE athlete_sessions ADD COLUMN control TEXT NOT NULL DEFAULT 'lane';
     """,
+    """
+    -- A lane display's screen colours (user 2026-11-29: some CYDs show black and white swapped): the panel's inversion,
+    -- "auto" (FeT Display decides from its panel), "on" or "off" (FeT Display 0.2.4+).
+    ALTER TABLE lane_displays ADD COLUMN invert TEXT NOT NULL DEFAULT 'auto';
+    """,
 ]
 
 

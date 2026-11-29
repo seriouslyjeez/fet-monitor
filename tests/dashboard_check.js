@@ -715,6 +715,14 @@ assert.strictEqual(count(tvTargets(D.targets, [], {}), /class="card/g), D.target
   const sig = r => X.laneDisplaysTab({ldisp: {displays: [Object.assign({}, d1, {rssi: r})], waiting: 0}, data: {targets: D.targets}});
   assert(sig(-64).includes('WiFi signal</span><span class="num">-64 dBm</span>') && !sig(-64).includes('weak'), 'the signal');
   assert(sig(-71).includes('-71 dBm <span class="bad">weak</span>') && !sig(-70).includes('weak'), 'below -70 dBm: weak (as for targets)');
+  {                                                     // the screen's colours (user 2026-11-29: some CYDs swap black and white)
+    const inv = (x, p) => X.laneDisplaysTab({ldisp: {displays: [Object.assign({}, d1, {invert: x, panel: p})], waiting: 0}, data: {targets: D.targets}});
+    assert(/data-act="rcldinv" data-id="\d+" data-v="auto" class="sel" aria-pressed="true">Automatic/.test(inv('auto')), 'automatic chosen');
+    assert(/data-v="off" class="sel" aria-pressed="true">Not inverted/.test(inv('off')) && !/data-v="auto" class="sel"/.test(inv('off')), 'the one chosen marked');
+    assert(/data-v="auto" class="sel"/.test(inv(undefined)), 'none sent: automatic');
+    assert(inv('auto', '858552/009341').includes('panel 858552/009341') && !inv('auto', null).includes('panel '), 'the panel, when the display sent it');
+    assert(inv('auto', '<b>x</b>').includes('&lt;b&gt;'), 'escaped');
+  }
   assert(new RegExp('data-act="rcldmove" data-id="' + d1.id + '" disabled').test(tab), 'Move waits for another target');
   const moved = X.laneDisplaysTab({ldisp: L, data: {targets: D.targets}, ldmv: {[d1.id]: 'lane-3'}});
   assert(!new RegExp('data-act="rcldmove" data-id="' + d1.id + '" disabled').test(moved) && /value="lane-3" selected/.test(moved), 'another target chosen: Move');

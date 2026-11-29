@@ -61,6 +61,10 @@ def _hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
+INVERT = ("auto", "on", "off")
+PANEL_RE = re.compile(r"^[0-9a-f]{6}/[0-9a-f]{6}$")
+
+
 def _rssi(v) -> Optional[int]:
     """A WiFi signal in dBm from a header ("-67"), or None when it is not one."""
     try:
@@ -113,7 +117,7 @@ class LaneDisplays:
         self.db = core.db
         self.lock = threading.Lock()
         self.pending: Dict[str, dict] = {}          # code -> {"hash", "hw_id", "fw", "expires_ms"}
-        self.seen: Dict[int, dict] = {}             # display id -> {"ms", "fw", "ip", "rssi"} (memory only)
+        self.seen: Dict[int, dict] = {}             # display id -> {"ms", "fw", "ip", "rssi", "panel"} (memory only)
 
     def _pub(self):
         self.core.hub.publish({"type": "lane_display"})
@@ -185,10 +189,13 @@ class LaneDisplays:
         self._pub()
         return self.get(new_id), token
 
-    def change(self, display_id: int, device_id=None, name=None) -> dict:
-        """Range Control: another target (the one there now is replaced) or another name."""
+    def change(self, display_id: int, device_id=None, name=None, invert=None) -> dict:
+        """Range Control: another target (the one there now is replaced), another name, or its screen colours
+        ("auto", "on", "off": the panel's inversion)."""
         did = self._target(device_id) if device_id is not None else None
         nm = self._name(name) if name is not None else None
+        if invert is not None and invert not in INVERT:
+            raise DisplayError("invert: auto, on or off")
         with self.db.write() as c:
             r = c.execute("SELECT * FROM lane_displays WHERE id=?", (display_id,)).fetchone()
             if r is None:
@@ -198,6 +205,8 @@ class LaneDisplays:
                 c.execute("UPDATE lane_displays SET device_id=?, updated_ms=? WHERE id=?", (did, self.core.now_ms(), display_id))
             if nm:
                 c.execute("UPDATE lane_displays SET name=?, updated_ms=? WHERE id=?", (nm, self.core.now_ms(), display_id))
+            if invert is not None:
+                c.execute("UPDATE lane_displays SET invert=?, updated_ms=? WHERE id=?", (invert, self.core.now_ms(), display_id))
         self._pub()
         return self.get(display_id)
 
@@ -236,7 +245,8 @@ class LaneDisplays:
         return {"id": r["id"], "name": r["name"], "hw_id": r["hw_id"], "device_id": r["device_id"],
                 "target_name": (t["name"] if t and t["name"] else r["device_id"]), "lane": t["lane"] if t else None,
                 "last_seen_ms": s.get("ms"), "online": bool(s.get("ms")) and now - s["ms"] <= (MAX_WAIT_S + 30) * 1000,
-                "fw": s.get("fw"), "ip": s.get("ip"), "rssi": s.get("rssi"), "created_ms": r["created_ms"]}
+                "fw": s.get("fw"), "ip": s.get("ip"), "rssi": s.get("rssi"), "panel": s.get("panel"), "invert": r["invert"],
+                "created_ms": r["created_ms"]}
 
     def list(self) -> dict:
         now = self.core.now_ms()
@@ -246,7 +256,7 @@ class LaneDisplays:
         return {"displays": [self._row_view(r) for r in rows], "waiting": waiting}
 
     # ---------------------------------------------------------------------------------------------- the display
-    def auth(self, token, fw=None, ip=None, rssi=None):
+    def auth(self, token, fw=None, ip=None, rssi=None, panel=None):
         """The display's row for a token, or NotAssigned ("pending": Range Control has not typed its code yet). rssi: the
         X-FET-Display-RSSI header (dBm, FeT Display 0.2.3+), kept when a request has none."""
         if not isinstance(token, str) or not token.startswith("fetd_") or len(token) > 80:
@@ -260,7 +270,8 @@ class LaneDisplays:
             raise NotAssigned("pending" if waiting else "none")
         prev = self.seen.get(r["id"], {})
         self.seen[r["id"]] = {"ms": now, "fw": fw if isinstance(fw, str) and FW_RE.match(fw) else prev.get("fw"), "ip": ip,
-                              "rssi": _rssi(rssi) if _rssi(rssi) is not None else prev.get("rssi")}
+                              "rssi": _rssi(rssi) if _rssi(rssi) is not None else prev.get("rssi"),
+                              "panel": panel if isinstance(panel, str) and PANEL_RE.match(panel) else prev.get("panel")}
         return r
 
     @staticmethod
@@ -300,6 +311,7 @@ class LaneDisplays:
         out = {
             "v": 1,
             "display": {"id": r["id"], "name": r["name"]},
+            "invert": r["invert"],                       # the screen's colours (FeT Display 0.2.4+ applies them)
             "target": {"device_id": t["device_id"], "name": t["name"], "lane": t["lane"], "online": t["online"]},
             "athlete": t["athlete"],                     # public: the name they chose for public pages
             "signin_url": t["signin_url"],
@@ -320,14 +332,14 @@ class LaneDisplays:
         out["rev"] = hashlib.sha256(json.dumps(_stable(out), sort_keys=True).encode()).hexdigest()[:16]
         return out
 
-    def wait_view(self, token, rev=None, wait_s: float = 0, fw=None, ip=None, rssi=None, stopping: Callable[[], bool] = lambda: False) -> dict:
+    def wait_view(self, token, rev=None, wait_s: float = 0, fw=None, ip=None, rssi=None, panel=None, stopping: Callable[[], bool] = lambda: False) -> dict:
         """The view, as soon as its rev differs from the one given, or after wait_s seconds (at most MAX_WAIT_S)."""
         wait_s = max(0.0, min(float(wait_s or 0), MAX_WAIT_S))
         q = self.core.hub.subscribe() if wait_s and rev else None
         try:
             deadline = time.monotonic() + wait_s
             while True:
-                out = self.view(self.auth(token, fw, ip, rssi))
+                out = self.view(self.auth(token, fw, ip, rssi, panel))
                 left = deadline - time.monotonic()
                 if q is None or out["rev"] != rev or left <= 0 or stopping():
                     return out
@@ -341,9 +353,9 @@ class LaneDisplays:
             if q is not None:
                 self.core.hub.unsubscribe(q)
 
-    def act(self, token, payload: dict, ip=None, rssi=None) -> dict:
+    def act(self, token, payload: dict, ip=None, rssi=None, panel=None) -> dict:
         """One of the display's buttons; then the view."""
-        r = self.auth(token, ip=ip, rssi=rssi)
+        r = self.auth(token, ip=ip, rssi=rssi, panel=panel)
         did = r["device_id"]
         action = payload.get("action") if isinstance(payload, dict) else None
         if action not in ACTIONS:
