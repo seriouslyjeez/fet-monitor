@@ -504,6 +504,42 @@ return out;""", cookie=cookie)
         self.assertEqual(v, {"opened": True, "escape": True, "field": True, "escapeWhileTyping": True, "dragOutStaysOpen": True,
                              "clickInsideStaysOpen": True, "clickOutside": True, "hash": "#/range"})
 
+    def test_the_page_under_an_overlay_stays_still(self):
+        """User 2026-11-29: "On the phone interface when scrolling, sometimes the content under the overlay scrolls, once
+        the overlay is up, the background interface should not be able to be interacted with (other than to click to
+        exit the overlay)." The page is pinned where it was and put back when the overlay (or the menu) closes."""
+        self.range_of(12)
+        cookie = self.range_manager()
+        v = self.look("/#/range", PHONE, "light", r"""
+await sleep(1000);
+const ov = document.getElementById('overlay'), isOpen = () => ov.classList.contains('open');
+const canScroll = () => document.documentElement.scrollHeight > innerHeight + 2;
+const out = {long: canScroll()};
+window.scrollTo(0, 400); await sleep(100);
+out.before = Math.round(scrollY);
+const btn = Array.from(document.querySelectorAll('[data-act=rctopen]')).find(b => b.getBoundingClientRect().top > 0 && b.getBoundingClientRect().top < innerHeight);
+const at = btn.getBoundingClientRect().top;
+btn.click(); for (let i = 0; i < 40 && !isOpen(); i++) await sleep(50);
+await sleep(100);
+out.pinned = document.body.classList.contains('pagehold');
+out.pageScrolls = canScroll();
+window.scrollTo(0, 0); window.scrollBy(0, 300); await sleep(100);
+out.stayed = Math.abs(btn.getBoundingClientRect().top - at) < 2;
+document.body.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}));
+for (let i = 0; i < 40 && isOpen(); i++) await sleep(50);
+await sleep(100);
+out.after = Math.round(scrollY) === out.before;
+out.released = !document.body.classList.contains('pagehold');
+document.getElementById('menubtn').click(); await sleep(300);
+out.menuPinned = document.body.classList.contains('pagehold');
+document.body.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true})); await sleep(300);
+out.menuAfter = Math.round(scrollY) === out.before;
+out.menuReleased = !document.body.classList.contains('pagehold');
+return out;""", cookie=cookie)
+        self.assertGreater(v.pop("before"), 0, "scrolled down first")
+        self.assertEqual(v, {"long": True, "pinned": True, "pageScrolls": False, "stayed": True, "after": True,
+                             "released": True, "menuPinned": True, "menuAfter": True, "menuReleased": True})
+
     def test_the_tv_board_fits_one_screen(self):
         mid, cookie = self.match_range(12)
         for f in self.core.matches.detail(mid)["flags"]:

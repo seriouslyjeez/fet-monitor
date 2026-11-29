@@ -27,7 +27,7 @@ header{display:flex;align-items:center;gap:12px;min-height:56px;padding:0 12px 0
 #menubtn{display:none}
 @media (max-width:900px){#topnav,header #theme,header #power{display:none!important}#menubtn{display:inline-flex}}
 /* the menu (phones and tablets): a full-height panel over the page */
-#drawer{position:fixed;inset:0;z-index:20;display:flex}#drawer[hidden]{display:none}
+#drawer{position:fixed;inset:0;z-index:20;display:flex;overscroll-behavior:contain}#drawer[hidden]{display:none}
 #drawer .scrim{position:absolute;inset:0;background:rgba(10,16,22,.55);border:0;border-radius:0;padding:0;min-height:0}
 #drawer nav{position:relative;width:min(318px,86vw);height:100%;overflow-y:auto;background:var(--card);display:flex;flex-direction:column;padding:8px 10px 16px}
 #drawer .dhead{display:flex;align-items:center;gap:8px;min-height:52px;padding:0 4px 0 12px}#drawer .dhead b{display:block;font-size:18px;font-weight:800}
@@ -153,7 +153,7 @@ table.t td{font-variant-numeric:tabular-nums;height:27px}table.t tr.last td{back
 .scroll{max-height:300px;overflow:auto}.unit{font-size:20px;color:var(--mut);font-weight:600}
 table.t.kvt td{height:auto}table.t.kvt td:last-child{white-space:nowrap}
 /* overlay */
-#overlay{position:fixed;inset:0;background:rgba(10,16,22,.55);display:none;align-items:flex-start;justify-content:center;padding:16px;overflow:auto;z-index:10}
+body.pagehold{position:fixed;left:0;right:0;width:100%;overflow:hidden}#overlay{overscroll-behavior:contain;position:fixed;inset:0;background:rgba(10,16,22,.55);display:none;align-items:flex-start;justify-content:center;padding:16px;overflow:auto;z-index:10}
 #overlay.open{display:flex}.sheet{background:var(--card);border-radius:20px;max-width:520px;width:100%;padding:16px 18px}.sheet.wide{max-width:760px}
 .sheet .bulk{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:10px 0}.sheet table.t td,.sheet table.t th{text-align:left}.sheet h4{margin:14px 0 4px}
 .sheet h2{margin:0 0 4px;font-size:18px}.sheet section{border-top:1px solid var(--line);padding:10px 0}.sheet section:first-of-type{border-top:0}
@@ -3310,7 +3310,7 @@ function morphNode(o, n) {
 function openDrawer(on) {                   // the menu: focus moves into it, and back to the menu button when it closes
   S.drawer = on; render(true);
   if (on) { const f = document.querySelector('#drawer a.item, #drawer .dhead button'); if (f) f.focus(); }
-  else { const b = document.getElementById('menubtn'); if (b && document.activeElement && document.activeElement.closest && !document.activeElement.closest('header')) b.focus(); }
+  else { const b = document.getElementById('menubtn'); if (b && document.activeElement && document.activeElement.closest && !document.activeElement.closest('header')) b.focus({preventScroll: true}); }
 }
 let pressing = false, held = false;        // no redraw between press and release (it would lose the click, or a text selection)
 function render(force) {                  // force: a structural change (e.g. another format chosen) redraws even under typing
@@ -3322,7 +3322,7 @@ function render(force) {                  // force: a structural change (e.g. an
   const dr = document.getElementById('drawer'), mb = document.getElementById('menubtn');
   if (S.drawer) { const h = drawerHtml(S.targets, r, {dark: isDark(), live: S.sse ? 'live' : 'updating every 5 s', power: !!(S.rc && S.rc.status && S.rc.status.logged_in)});
     if (dr.innerHTML !== h) dr.innerHTML = h; }
-  dr.hidden = !S.drawer; mb.setAttribute('aria-expanded', S.drawer ? 'true' : 'false');
+  dr.hidden = !S.drawer; mb.setAttribute('aria-expanded', S.drawer ? 'true' : 'false'); holdPage();
   const lv = document.getElementById('live'), lvh = '<span class="livedot' + (S.sse ? ' on' : '') + '" aria-hidden="true"></span>' + (S.sse ? 'Live' : 'Updating every 5 s');
   if (lv.innerHTML !== lvh) lv.innerHTML = lvh;
   document.getElementById('power').hidden = !(S.rc && S.rc.status && S.rc.status.logged_in);   // the Pi's power, for Range Control only
@@ -3361,7 +3361,8 @@ function render(force) {                  // force: a structural change (e.g. an
   if (r.spect) fitWatch();
   renderOverlay(t);
 }
-function renderOverlay(t) {
+function renderOverlay(t) { drawOverlay(t); holdPage(); }
+function drawOverlay(t) {
   const o = document.getElementById('overlay');
   if (route().match && S.mc && (S.mc.editp || S.mc.movep || S.mc.shotp || S.mc.latep || S.mc.flagp || S.mc.lanep)) {   // Match Control: a competitor, a move, a shot list, a late arrival, a flagged shot, a lane
     o.className = 'open';
@@ -3394,6 +3395,16 @@ function dismissOverlay(o) {
   if (o.contains(document.activeElement)) document.activeElement.blur();
   b.click();
   return true;
+}
+// While an overlay or the menu is open, the page under it stays still (user 2026-11-29: on a phone, scrolling sometimes
+// scrolled the content under the overlay; "the background interface should not be able to be interacted with"). The
+// page is pinned where it was (iOS Safari ignores overflow:hidden on the body) and put back there when it closes.
+function holdPage() {
+  const o = document.getElementById('overlay'), b = document.body;
+  const on = !!(S.drawer || (o && o.classList.contains('open'))), was = b.classList.contains('pagehold');
+  if (on === was) return;
+  if (on) { const y = window.scrollY || 0; b.dataset.holdY = y; b.style.top = -y + 'px'; b.classList.add('pagehold'); }
+  else { const y = +b.dataset.holdY || 0; b.classList.remove('pagehold'); b.style.top = ''; window.scrollTo(0, y); }
 }
 function patchOverlay(o, html) { if (o._drawn !== html) { patchHtml(o, html); o._drawn = html; } }
 function sightRedraw(t) {
