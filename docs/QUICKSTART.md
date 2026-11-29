@@ -63,7 +63,7 @@ Linking is optional: FeT Monitor runs a range on its own. Linked, your range's m
 deeptens.com, athletes sign in at a lane with their deepTENS account, and the range can host virtual matches.
 Shooting never waits for the internet: what is for deepTENS waits on the Pi while the internet is down.
 
-1. On deeptens.com, the **Range Manager** signs up, with a passkey or two-step sign-in.
+1. On deeptens.com, the **Range Manager** signs up. Staff sign in with a code sent by email (or a passkey); a Range Manager can require a passkey or an authenticator app (the range's page, Staff sign-in).
 2. In FeT Monitor, open **Range Control → This Pi → deepTENS** and press **Link to deepTENS**. It shows a short
    **code** and a QR code.
 3. On a phone or computer with internet, open the address it shows (or scan the code), sign in as the Range Manager,

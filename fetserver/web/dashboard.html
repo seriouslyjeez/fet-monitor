@@ -2098,7 +2098,7 @@ function deeptensPanel(st, nowMs) {             // This Pi → deepTENS (FmThisP
       '<p class="mut">' + (left === 0 ? '<span class="bad">The code has run out: cancel and start again.</span>' : 'Waiting for deepTENS' + (left != null ? ' · code valid ' + left + ' more minute' + (left === 1 ? '' : 's') : '')) + '</p></div>' +
       (qrSvg(L.uri_complete) ? '<span class="dtqr" role="img" aria-label="QR code to open ' + esc(L.uri) + ' with the code">' + qrSvg(L.uri_complete) + '</span>' : '') + '</div>' +
       '<ol class="steps"><li>On a phone or computer with internet, open <a href="' + esc(L.uri_complete) + '" target="_blank" rel="noopener">' + esc(L.uri) + '</a> (or scan the code).</li>' +
-      '<li>Sign in as the range\'s Range Manager (with a passkey or two steps) and choose your range, or create it.</li><li>Enter the code. This page says Linked as soon as it is approved.</li></ol>' +
+      '<li>Sign in as the range\'s Range Manager (with a code sent by email, or a passkey) and choose your range, or create it.</li><li>Enter the code. This page says Linked as soon as it is approved.</li></ol>' +
       '<p class="mut"><b>Linked, your range gets</b> ' + DT_GIVES + '</p><div class="bulk"><button data-act="rcdtcancel">Cancel</button></div></section>';
   }
   return '<section class="panel"><div class="pihead"><h3>deepTENS</h3>' + chipOk(null, 'Not linked') + '</div>' +
@@ -2324,7 +2324,7 @@ function dtSignin(to) {                          // Sign in with deepTENS (P1 st
   const dt = S.dt;
   if (!dt || !dt.linked) return '';
   return '<button class="btn pri big signbtn" data-act="dtsignin" data-to="' + to + '">Sign in with deepTENS</button>' +
-    '<p class="mut">Range staff: your role at this range on deepTENS decides what you can do here. With your passkey or two-step sign-in.</p>' +
+    '<p class="mut">Range staff: your role at this range on deepTENS decides what you can do here. With a code sent to your email, or your passkey (your range may require a passkey or an authenticator app).</p>' +
     (dt.roster_ok ? '<details class="rodet"><summary><b>No internet at the range?</b> <span class="mut">your offline passcode</span></summary><div class="signform">' +
       '<label class="fld">Email on deepTENS<input id="dt_email_' + to + '" type="email" autocomplete="username"></label>' +
       '<label class="fld">Offline passcode<input id="dt_pc_' + to + '" type="password" autocomplete="current-password"></label>' +
