@@ -2010,3 +2010,28 @@ console.log('OK');
   assert(!/<script/.test(e32Bridge({port: 'p', bridge: {url: '<script>', cmd: 1}})), 'escaped');
   console.log('flash station command number OK');
 }
+// Every overlay closes with Escape or a click outside it (user 2026-11-29: "That should be the default for any overlay
+// we build or have built"): each sheet marks its close button data-dismiss; dismissOverlay runs it.
+{
+  const src = require('fs').readFileSync(__dirname + '/../fetserver/web/dashboard.html', 'utf8');
+  const fns = src.split(/\nfunction /).filter(f => /'<div class="sheet[ "]/.test(f));
+  assert(fns.length >= 9, 'the sheets were found: ' + fns.length);
+  for (const f of fns) {
+    const name = f.slice(0, f.indexOf('('));
+    const sheets = (f.match(/'<div class="sheet[ "]/g) || []).length, marks = (f.match(/data-dismiss/g) || []).length;
+    assert(marks >= sheets, name + ': every sheet it draws has a data-dismiss button (' + sheets + ' sheets, ' + marks + ' marked)');
+  }
+  const clicked = [], blurred = [];
+  const btn = d => ({disabled: d, click: () => clicked.push(1)});
+  const ov = (open, b, holds) => ({classList: {contains: c => c === 'open' && open}, querySelector: q => q === '[data-dismiss]' ? b : null, contains: () => holds});
+  global.document = {activeElement: {blur: () => blurred.push(1)}};
+  try {
+    assert.strictEqual(X.dismissOverlay(ov(true, btn(false), true)), true);
+    assert.deepStrictEqual([clicked.length, blurred.length], [1, 1], 'its close button runs; the field being typed in lets go first');
+    assert.strictEqual(X.dismissOverlay(ov(false, btn(false), false)), false, 'nothing open: nothing done');
+    assert.strictEqual(X.dismissOverlay(ov(true, null, false)), false, 'no close button: stays');
+    assert.strictEqual(X.dismissOverlay(ov(true, btn(true), false)), false, 'a disabled close button: stays');
+    assert.strictEqual(X.dismissOverlay(null), false);
+    assert.strictEqual(clicked.length, 1);
+  } finally { delete global.document; }
+}

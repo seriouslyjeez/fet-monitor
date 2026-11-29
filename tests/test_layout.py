@@ -438,6 +438,38 @@ return {open: !!sheet, title: sheet.querySelector('h2').textContent};""", cookie
         modes = {t["device_id"]: t["mode"] for t in self.core.list_targets(None, staff=True)}
         self.assertEqual((modes["lane-2"], modes["lane-1"]), ("ammo", "practice"), "only that target changed")
 
+    def test_a_sheet_closes_with_escape_or_a_click_outside(self):
+        """User 2026-11-29: "when I click into a target when in range control, I want to exit that overlay by clicking
+        escape or clicking outside the overlay. That should be the default for any overlay." A press that starts on the
+        sheet and is let go outside (selecting text) does not close it; typing in a field does not stop Escape."""
+        self.range_of(2)
+        cookie = self.range_manager()
+        v = self.look("/#/range", TABLET, "light", r"""
+await sleep(1000);
+const ov = document.getElementById('overlay'), isOpen = () => ov.classList.contains('open');
+const openIt = async () => { document.querySelector('[data-act=rctopen][data-id="lane-2"]').click(); for (let i = 0; i < 40 && !isOpen(); i++) await sleep(50); return isOpen(); };
+const wait = async () => { for (let i = 0; i < 40 && isOpen(); i++) await sleep(50); return !isOpen(); };
+const esc = el => el.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}));
+const at = (el, x, y, type) => el.dispatchEvent(new PointerEvent(type, {bubbles: true, clientX: x, clientY: y, button: 0}));
+const out = {};
+out.opened = await openIt();
+esc(document.body); out.escape = await wait();
+await openIt();
+const field = ov.querySelector('.sheet input:not([type=checkbox]):not([type=radio]), .sheet select');
+out.field = !!field;
+if (field) { field.focus(); esc(field); out.escapeWhileTyping = await wait(); }
+await openIt();
+const sheet = ov.querySelector('.sheet');
+at(sheet, 20, 20, 'pointerdown'); at(ov, 2, 2, 'pointerup'); ov.dispatchEvent(new MouseEvent('click', {bubbles: true}));
+await sleep(300); out.dragOutStaysOpen = isOpen();
+sheet.querySelector('h2').dispatchEvent(new PointerEvent('pointerdown', {bubbles: true})); sheet.querySelector('h2').click();
+await sleep(300); out.clickInsideStaysOpen = isOpen();
+at(ov, 2, 2, 'pointerdown'); ov.click(); out.clickOutside = await wait();
+out.hash = location.hash;
+return out;""", cookie=cookie)
+        self.assertEqual(v, {"opened": True, "escape": True, "field": True, "escapeWhileTyping": True, "dragOutStaysOpen": True,
+                             "clickInsideStaysOpen": True, "clickOutside": True, "hash": "#/range"})
+
     def test_the_tv_board_fits_one_screen(self):
         mid, cookie = self.match_range(12)
         for f in self.core.matches.detail(mid)["flags"]:

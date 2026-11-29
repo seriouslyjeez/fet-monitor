@@ -1453,9 +1453,9 @@ function statusUrl(ip) {
   return null;
 }
 function overlayView(t, S, name) {
-  if (S.gear === 'review') return '<div class="sheet"><div class="row"><h2>' + esc(t.name) + ': review</h2><button data-act="gearclose">Close</button></div>' + reviewList(S) + '</div>';
+  if (S.gear === 'review') return '<div class="sheet"><div class="row"><h2>' + esc(t.name) + ': review</h2><button data-act="gearclose" data-dismiss>Close</button></div>' + reviewList(S) + '</div>';
   const L = t.lease, st = t.settings, who = esc(name || '');
-  let h = '<div class="sheet"><div class="row"><h2>' + esc(t.name) + ' settings</h2><button data-act="gearclose">Close</button></div>';
+  let h = '<div class="sheet"><div class="row"><h2>' + esc(t.name) + ' settings</h2><button data-act="gearclose" data-dismiss>Close</button></div>';
   h += '<section><h4>Control</h4>';
   if (L.mine) h += '<p>You are in control. It renews while this page is open.</p><button data-act="release">Release control</button>';
   else if (L.held_by) h += '<p><b>' + esc(L.held_by) + '</b> is in control.</p><button data-act="takeover">Take over</button>';
@@ -1534,11 +1534,11 @@ function sightResult(d, cprText, F) {             // F: the series' face
 }
 function sightView(t, S) {
   const g = S.sight;
-  let h = '<div class="sheet"><div class="row"><h2>Adjust sights</h2>' + (g.exit ? '' : '<button data-act="sightdone">Done</button>') + '</div>';
+  let h = '<div class="sheet"><div class="row"><h2>Adjust sights</h2>' + (g.exit ? '' : '<button data-act="sightdone" data-dismiss>Done</button>') + '</div>';
   if (g.exit) return h + '<section><p>Clear the target so the next shots start on an empty face?</p>' +
     '<div class="seg"><button class="pri" data-act="sightclear">Clear target</button><button data-act="sightkeep">Keep shots</button></div>' +
     '<p class="mut">Clear target starts a new practice series. Keep shots leaves them on the face; the next suggestion uses only shots fired from now on.</p>' +
-    '<div class="seg"><button data-act="sightnoadj">I did not adjust</button><button data-act="sightback">Back</button></div></section></div>';
+    '<div class="seg"><button data-act="sightnoadj">I did not adjust</button><button data-act="sightback" data-dismiss>Back</button></div></section></div>';
   return h + '<section><div id="sightres">' + sightResult(g.data, S.cpr, t.view.face) + '</div></section>' +
     '<section><div class="cprrow"><label for="cpr">Clicks per ring</label><input id="cpr" type="text" inputmode="decimal" maxlength="6" value="' + esc(S.cpr) + '"></div>' +
     '<p class="mut">Directions move the shots: Up raises the group. One ring is 2.5 mm. Remembered on this device.</p></section></div>';
@@ -1937,7 +1937,7 @@ function targetSettingsSheet(t, d, rc) {       // one target (FmTargetSheet): no
       '<li><span class="fli"><b>' + esc(c.verb) + '</b><span class="mut">' + esc(c.status) + '</span><span class="' + (cmdTrouble(c) ? 'bad' : 'mut') + '">' + esc(cmdText(c)) + '</span></span></li>').join('') + '</ul></details>' : '';
   return '<div class="sheet wide"><div class="shhead"><span><span class="mut">' + (boardOf(t) ? esc(boardOf(t)) + ' · ' : '') + eid + (ft && ft.boot != null ? ' · start ' + esc(ft.boot) : '') + (ft && ft.settings_id ? ' · settings ' + esc(ft.settings_id) : '') + '</span>' +
     '<h2><span class="dot' + dotOn(t) + '" aria-hidden="true"></span> ' + esc(laneTitle(t)) + (t.online ? '' : ' <span class="bad">not reporting</span>') + '</h2></span>' +
-    '<button class="iconbtn" data-act="rctclose" aria-label="Close">' + LI.close + '</button></div>' + now + range + settings + device + acts + cmds + '</div>';
+    '<button class="iconbtn" data-act="rctclose" data-dismiss aria-label="Close">' + LI.close + '</button></div>' + now + range + settings + device + acts + cmds + '</div>';
 }
 // The target takes this Pi's commands: this Pi has a key for it, and the target's own hello names that key (it may have
 // been given another one since, e.g. at deeptens.com/setup, which a flash station update keeps: user 2026-11-21).
@@ -2640,7 +2640,7 @@ function laneSheet(mc) {                         // a lane's actions (FmRO's lan
   if (st !== 'ready') b.push('<button data-act="mcshots" data-lane="' + l.lane + '">Shots and corrections…</button>');
   const ath = mcAthlete(l.device_id);
   return '<div class="sheet"><div class="shhead"><span><span class="mut">Lane ' + esc(FP(l)) + (l.target && l.target !== 'Lane ' + FP(l) ? ' · ' + esc(l.target) : '') + (l.online ? '' : ' · not reporting') + '</span><h2>' + esc(l.competitor || l.target) + '</h2></span>' +
-    '<button class="iconbtn" data-act="mcsheetclose" aria-label="Close">' + LI.close + '</button></div>' +
+    '<button class="iconbtn" data-act="mcsheetclose" data-dismiss aria-label="Close">' + LI.close + '</button></div>' +
     '<p class="mut">' + l.record + ' of ' + d.record_shots + ' record shots · ' + l.sighters + ' sighters' + (l.moved_from && l.moved_from.length ? ' · moved from ' + l.moved_from.map(esc).join(', ') : '') + '</p>' + laneTime(l, d) +
     '<div class="shacts">' + b.filter(Boolean).join('') + ath + '</div>' + (b.length ? '' : '<p class="mut">Nothing to do on this lane now.</p>') + '</div>';
 }
@@ -2661,7 +2661,7 @@ function flagSheet(mc) {                         // decide a flagged shot (FmCor
   const g = f && f.guide, name = 'fd' + (f ? f.shot_id : 'u' + u.id);
   return '<div class="sheet"><div class="shhead"><span><span class="mut">Lane ' + esc(fpKey(d, it.lane)) + ' · ' + esc(l.competitor || l.target || '') + ' · ' + esc(d.clock.label || '') + '</span>' +
     '<h2>' + (f ? (pairN != null ? 'Shots ' + pairN + ' and ' + f.n : (f.stream === 'scored' ? 'Record shot ' : 'Sighter ') + f.n) : 'A shot heard, not placed') + '</h2></span>' +
-    '<button class="iconbtn" data-act="mcsheetclose" aria-label="Close">' + LI.close + '</button></div>' +
+    '<button class="iconbtn" data-act="mcsheetclose" data-dismiss aria-label="Close">' + LI.close + '</button></div>' +
     '<div class="flshots">' + face + boxes + '</div><p>' + esc(it.why.charAt(0).toUpperCase() + it.why.slice(1)) + (/[.?!]$/.test(it.why) ? '' : '.') + '</p>' +
     (g ? '<p class="mut">' + (g.rule ? '<a href="' + esc(bookFile(mc, d.rb) || g.url) + '" target="_blank" rel="noopener">' + esc(g.rule) + '</a>: ' : '') + esc(g.text) + (g.todo ? ' ' + esc(g.todo) : '') + '</p>'
       : u ? '<p class="mut">Look at the target: a hole that is not scored is a shot (a miss, or a not-registered shot); none is noise or an echo.</p>' : '') +
@@ -2685,7 +2685,7 @@ function laneTime(l, d) {                       // a shooter's own clock (moved,
 function lateSheet(mc) {                         // a late arrival joins the running match (rulebooks.py: late)
   const d = mc.detail, lp = mc.latep, free = (mc.targets || []).filter(t => !t.in_match);
   const people = lp.people ? lp.people.filter(p => !p.relay) : null;
-  return '<div class="sheet"><div class="row"><h2>Late arrival</h2><button data-act="mclatecancel">Cancel</button></div>' +
+  return '<div class="sheet"><div class="row"><h2>Late arrival</h2><button data-act="mclatecancel" data-dismiss>Cancel</button></div>' +
     (d.competition_id != null ? (people == null ? '<p class="mut">Loading…</p>' : people.length ? '<p>Competitor: <select data-latep><option value="">choose…</option>' +
       people.map(p => '<option value="' + p.id + '"' + (String(lp.pid) === String(p.id) ? ' selected' : '') + '>' + esc(p.name) + '</option>').join('') + '</select></p>' : '<p class="bad">Every competitor is on a relay.</p>')
       : '<p>Name: <input type="text" data-latename maxlength="60" value="' + esc(lp.name || '') + '"></p>') +
@@ -2700,7 +2700,7 @@ function moveSheet(mc) {                         // move a shooter to another ta
   const free = (mc.targets || []).filter(t => !t.in_match && t.device_id !== mv.from), started = d.state !== 'ready';
   const comp = d.competition_id != null && started ? (mc.comps || []).find(c => c.id === d.competition_id) : null;
   const later = comp ? comp.relays.filter(r => r.state === 'ready' && r.relay > d.relay) : [], toRelay = mv.mode === 'relay';
-  return '<div class="sheet"><div class="row"><h2>Move ' + esc(l.competitor || 'Lane ' + FP(l)) + '</h2><button data-act="mcmovecancel">Cancel</button></div>' +
+  return '<div class="sheet"><div class="row"><h2>Move ' + esc(l.competitor || 'Lane ' + FP(l)) + '</h2><button data-act="mcmovecancel" data-dismiss>Cancel</button></div>' +
     (comp ? '<div class="seg"><button data-act="mcmvmode" data-v="target" class="' + (toRelay ? '' : 'sel') + '">Another target, this relay</button>' +
       '<button data-act="mcmvmode" data-v="relay" class="' + (toRelay ? 'sel' : '') + '">Finish on a later relay' + ((d.rb || {}).later_relay ? ' (' + esc(d.rb.later_relay) + ')' : '') + '</button></div>' : '') +
     (toRelay ? '<p>Relay: <select data-mvrel><option value="">a new relay</option>' + later.map(r => '<option value="' + r.id + '"' + (String(mv.rel) === String(r.id) ? ' selected' : '') + '>Relay ' + esc(r.relay) + ' (not started)</option>').join('') + '</select></p>' +
@@ -2730,7 +2730,7 @@ function corrText(x, lanes) {                   // one correction in words
 }
 function shotSheet(mc) {
   const sp = mc.shotp, L = sp.data, director = mc.status && (mc.status.role === 'director' || mc.status.role === 'admin');
-  if (!L) return '<div class="sheet"><p class="mut">Loading…</p></div>';
+  if (!L) return '<div class="sheet"><div class="row"><p class="mut">Loading…</p><button data-act="mcshotsclose" data-dismiss>Close</button></div></div>';
   const f = sp.form || {}, rec = L.shots.filter(x => x.stream === 'scored'), R = L.rb || {};
   const live = x => x.status !== 'void';
   const row = x => {
@@ -2783,7 +2783,7 @@ function shotSheet(mc) {
   const form = f.kind && forms[f.kind] && (['added', 'penalty', 'dq', 'not_registered'].includes(f.kind) || shot || (f.kind === 'settle' && f.corr)) ?
     '<div class="panel" style="margin-top:10px">' + forms[f.kind]() + '<div class="mcbar"><button class="pri" data-act="mcfixgo">Save</button><button data-act="mcfixcancel">Cancel</button></div></div>' : '';
   const laneCorr = L.corrections.filter(live), openNr = laneCorr.filter(c => c.kind === 'not_registered' && c.status === 'open').length;
-  return '<div class="sheet" style="max-width:900px"><div class="row"><h2>Lane ' + FP(L) + (L.competitor ? ' · ' + esc(L.competitor) : '') + '</h2><button data-act="mcshotsclose">Close</button></div>' +
+  return '<div class="sheet" style="max-width:900px"><div class="row"><h2>Lane ' + FP(L) + (L.competitor ? ' · ' + esc(L.competitor) : '') + '</h2><button data-act="mcshotsclose" data-dismiss>Close</button></div>' +
     '<div class="mcbar"><button data-act="mcfix" data-k="not_registered">A shot did not register…</button>' +
     (director ? '<button data-act="mcfix" data-k="added">Add a shot…</button><button data-act="mcfix" data-k="penalty">Penalty…</button><button class="danger" data-act="mcfix" data-k="dq">Disqualify…</button>' : '') + '</div>' +
     (openNr >= 2 ? '<div class="warnbox">' + esc(R.not_registered_move || '') + ' ' +
@@ -3005,7 +3005,7 @@ function finalsPanel(c, mc, director) {         // the finals of the competition
 function competitorSheet(mc) {                 // the edit window for one competitor (names are deliberately not edited in the list)
   const e = mc.editp, p = ((mc.comp || {}).competitors || []).find(x => x.id === e.id);
   if (!p) return '';
-  return '<div class="sheet"><div class="row"><h2>Edit competitor</h2><button data-act="mcpecancel">Cancel</button></div><div class="mcform"><div class="grid">' +
+  return '<div class="sheet"><div class="row"><h2>Edit competitor</h2><button data-act="mcpecancel" data-dismiss>Cancel</button></div><div class="mcform"><div class="grid">' +
     [['family', 'Family name', 60], ['given', 'Given name', 60], ['class', 'Class', 40], ['team', 'Team', 60]].map(([k, l, n]) =>
       '<label for="pe_' + k + '">' + l + '</label><input type="text" id="pe_' + k + '" data-pe="' + k + '" maxlength="' + n + '" value="' + esc(e[k] != null ? e[k] : (p[k] || '')) + '">').join('') + '</div>' +
     (p.relay ? '<p class="mut">On relay ' + esc(p.relay) + ', Lane ' + esc(FP(p)) + ': a new name also shows on the target screens and in the results.</p>' : '') +
@@ -3377,6 +3377,17 @@ function renderOverlay(t) {
   const ae = document.activeElement;
   if (o.contains(ae) && /^(INPUT|SELECT)$/.test(ae.tagName)) { sightRedraw(t); held = true; return; }   // never redraw under someone's typing
   patchOverlay(o, S.sight ? sightView(t, S) : overlayView(t, S, store('fet_name') || ''));
+}
+// Every overlay closes with Escape or a click outside it (user 2026-11-29: "That should be the default for any overlay we
+// build or have built"): each sheet marks its own close button data-dismiss, and that button runs (whatever closing
+// means for that sheet). True when one was found. The field being typed in lets go first: the overlay is never redrawn
+// under someone's typing.
+function dismissOverlay(o) {
+  const b = o && o.classList.contains('open') ? o.querySelector('[data-dismiss]') : null;
+  if (!b || b.disabled) return false;
+  if (o.contains(document.activeElement)) document.activeElement.blur();
+  b.click();
+  return true;
 }
 function patchOverlay(o, html) { if (o._drawn !== html) { patchHtml(o, html); o._drawn = html; } }
 function sightRedraw(t) {
@@ -4385,7 +4396,15 @@ function boot() {
   S.cpr = store('fet_cpr') || CPR_DEFAULT;
   try { const m = JSON.parse(store('fet_sight_marks') || '{}'); if (m && typeof m === 'object') S.marks = m; } catch (e) { S.marks = {}; }
   document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target && e.target.id === 'rcpw') rangeAct(e.target, 'rclogin'); });
-  document.addEventListener('keydown', e => { if (e.key === 'Escape' && S.drawer) { e.preventDefault(); openDrawer(false); } });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && S.drawer) { e.preventDefault(); openDrawer(false); } else if (e.key === 'Escape' && dismissOverlay(document.getElementById('overlay'))) e.preventDefault();
+    else if (e.key === 'Escape' && S.menu) { e.preventDefault(); S.menu = false; render(true); } });
+  document.addEventListener('click', e => { if (S.menu && !e.target.closest('.pmenu, [data-act="menu"]')) { S.menu = false; render(true); } });   // the lane menu: a click elsewhere closes it
+  {                                               // a click outside the sheet closes it (pressed and let go outside: not a text selection dragged out)
+    const o = document.getElementById('overlay');
+    let down = false;
+    o.addEventListener('pointerdown', e => { down = e.target === o; });
+    o.addEventListener('click', e => { if (e.target === o && down) dismissOverlay(o); down = false; });
+  }
   document.addEventListener('change', e => { const el = e.target; if (el && el.dataset && el.dataset.secsel) location.hash = el.value; });   // the section switcher
   document.addEventListener('input', e => { const el = e.target; if (!el || !el.dataset) return;    // spectators: find a lane, find a result
     if (el.dataset.wfilter) { S.wfilter = el.value; render(true); } else if (el.dataset.resq) { S.resQ = el.value; render(true); } });
@@ -4617,7 +4636,7 @@ function renew() {                                               // keep the con
   if (t && t.lease.mine) post('/targets/' + t.device_id + '/control', {name: store('fet_name') || 'Shooter'});
 }
 if (typeof document !== 'undefined' && document.getElementById('app')) boot();
-if (typeof module !== 'undefined') module.exports = {e32Bridge, sightsSection, clickWords, cmdText, cmdTrouble, reviewSiblings, sessionNav, laneDisplaysTab, ldTargetLabel, flashWizard, wizPick, wizWatch, WIZ, flashCards, flashForm, flashJob, mcHostedHtml, powerLine, dotOn, powerBadge, printPosters, posterUrl, laneClaim, tvFaces, tvSize, aboutView, staffSignIn, deeptensPanel, updatesPanel, fwSummary, newestImg, targetsTab, rcAttention, boardOf, fwOf, compQual, howItRuns, coachCard, laneSheet, flagSheet, laneNeeds, laneCard, flagsList, phaseList, roBand, nameOn, watchState, watchToggle, watchMatch, watchTargets, watchDensity, placesOf, liveBand, spectTabs, rankingTab, finalPhone, watchView, watchCard, watchPick, spectatorView, resultsList, resultsPhone, drawerHtml, tabStrip, phoneView, laneScore, laneGrid, laneSeries, laneZoom, laneLost, laneBar, laneMenu, laneSigninScreen, showSignin, reviewDetail, reviewBar, laneAmmo, ammoCompare, laneTitle, dtSignin, publishPanel, publishChoice, askPublish, deeptensPanel, dtIcon, byLane, laneOf, tName, FP, fpKey, mcNew, faceWarning, faceOf, AR10, zoomBar, fullHalf, lowestRing, ringRf, sleepers, targetSettingsSheet, targetSettingsAll, linkLines, deliveryCell, firmwareTab, rcTab, RC_TABS, flashPanel, flashSettings, verAtLeast, megaRow, esp32Row, displayRow, displayImages, noKeyReason, targetImages, esp32Images, esp32Update, targetSettingsChanges, TARGET_SETTINGS, systemPanel, sysRequest, osPart, tvFinalBoard, ORD, mcRulebooks, bookLink, bookFile, reviewPage, reviewShot, reviewPager, KIND_MODE, ammoPanel, ammoTable, ammoMarks, ammoCard, coachCard, faceSvg, esc, dec, ringR, autoRing, halfFor, zoomHalf, strip, groupsRow, shotsTable, checkMark, lastPanel, coachView, shooterView, overlayView, infoPanel,
+if (typeof module !== 'undefined') module.exports = {e32Bridge, sightsSection, clickWords, cmdText, cmdTrouble, reviewSiblings, sessionNav, laneDisplaysTab, ldTargetLabel, flashWizard, wizPick, wizWatch, WIZ, flashCards, flashForm, flashJob, mcHostedHtml, powerLine, dotOn, powerBadge, printPosters, posterUrl, laneClaim, tvFaces, tvSize, aboutView, staffSignIn, deeptensPanel, updatesPanel, fwSummary, newestImg, targetsTab, rcAttention, boardOf, fwOf, compQual, howItRuns, coachCard, laneSheet, flagSheet, laneNeeds, laneCard, flagsList, phaseList, roBand, nameOn, watchState, watchToggle, watchMatch, watchTargets, watchDensity, placesOf, liveBand, spectTabs, rankingTab, finalPhone, watchView, watchCard, watchPick, spectatorView, resultsList, resultsPhone, drawerHtml, tabStrip, phoneView, laneScore, laneGrid, laneSeries, laneZoom, laneLost, laneBar, laneMenu, laneSigninScreen, showSignin, reviewDetail, reviewBar, laneAmmo, ammoCompare, laneTitle, dtSignin, publishPanel, publishChoice, askPublish, deeptensPanel, dtIcon, byLane, laneOf, tName, FP, fpKey, mcNew, faceWarning, faceOf, AR10, zoomBar, fullHalf, lowestRing, ringRf, sleepers, targetSettingsSheet, targetSettingsAll, linkLines, deliveryCell, firmwareTab, rcTab, RC_TABS, flashPanel, flashSettings, verAtLeast, megaRow, esp32Row, displayRow, displayImages, noKeyReason, targetImages, esp32Images, esp32Update, targetSettingsChanges, TARGET_SETTINGS, systemPanel, sysRequest, osPart, tvFinalBoard, ORD, mcRulebooks, bookLink, bookFile, reviewPage, reviewShot, reviewPager, KIND_MODE, ammoPanel, ammoTable, ammoMarks, ammoCard, coachCard, faceSvg, esc, dec, ringR, autoRing, halfFor, zoomHalf, strip, groupsRow, shotsTable, checkMark, lastPanel, coachView, shooterView, overlayView, dismissOverlay, infoPanel,
   statusUrl, rangeView, matchView, tvBoard, tvCompBoard, resultsPage, resultsIndex, printResults, scoreCards, mcCompPage, mcCompNew, competitorSheet, shotSheet, lateSheet, finalsPanel, finalPanel, finalTable, officialPanel, incidentReport, incidentCsv, statusLine, corrText, ruleNotes, placeSection, moveSheet, mcList, deletable, tvTargets, tvUrl, displaysTab, displayEditor, displayPage, readOnly, displayFollows, DISPLAY_RE, commandsPanel, correctionsPanel, matchBanner, matchUsersPanel, fmtClock, remainingNow, mcConsole, mcNew, mcFormatEditor, fwJobText, updatesPanel, parseCpr, clicksFor, sightAllowed, sightSince, sightResult, sightView, S};
 </script>
 </body>
