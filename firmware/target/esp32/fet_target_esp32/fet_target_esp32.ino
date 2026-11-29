@@ -45,7 +45,7 @@
 #include "portal_esp32.h"
 #include <esp_ota_ops.h>
 
-#define FW_VERSION "0.4.4"
+#define FW_VERSION "0.4.5"
 #ifndef FET_TIMING_PCNT
 #define FET_TIMING_PCNT 0       // 0: the ESP32-S3's capture timers, 10 MHz clock off (0.3.0); 1: PCNT counting the 10 MHz clock
 #endif
@@ -324,6 +324,9 @@ static volatile uint32_t msTick = 0;
 static int16_t tempDeci = tgt::NO_TEMP;
 static bool lightsOff = false;
 static volatile bool sleeping = false;                                     // lights, status LEDs and the 10 MHz clock out, shots ignored
+// Asleep is kept across a restart (0.4.5; user 2026-11-29: the targets of a closed range, all put to sleep, came on one
+// by one during the week: a board that restarts by itself (power, the WiFi safety net) started awake).
+#define FET_SLEEP_FILE "/asleep"
 static uint32_t shotFlashUntil = 0;
 
 struct Esp32Actions : tgt::Actions {
@@ -388,6 +391,8 @@ const char* Esp32Actions::sleep(bool on) {                                 // fr
   if (!on) lightsOff = false;
   lights();
   if (on) statusLeds(OFF, OFF, OFF);                                       // awake: the loop lights them again within a second
+  std::string was;
+  if (!lfs.read(FET_SLEEP_FILE, was) || was != (on ? "1" : "0")) lfs.writeAtomic(FET_SLEEP_FILE, on ? "1" : "0");
   return 0;
 }
 
@@ -584,6 +589,10 @@ void setup() {
   identity.startBoot();                                                    // 0 if it could not be counted: commands refuse b=0
   settings.setDefault(tgt::S_VREF_MV, VREF_DEFAULT_MV);
   settings.load();
+  {                                                                        // asleep before this start: no lights at all
+    std::string sl;                                                        // (bridgeBegin mounts it again: no harm)
+    sleeping = lfs.begin() && lfs.read(FET_SLEEP_FILE, sl) && sl == "1";
+  }
   static tgt::Commands cmds(settings, actions, identity.boot());
   commands = &cmds;
   if (identity.hasKey()) commands->setKey(identity.key(), tgt::Identity::KEY_LEN);
@@ -603,10 +612,11 @@ void setup() {
   esp_timer_create(&ta, &t);
   esp_timer_start_periodic(t, 1000);
 
+  if (sleeping) { sleeping = false; actions.sleep(true); fete::say("Asleep, as before this start", ""); }   // the clock out too
   diagLine();
   bridgeBegin();
   xTaskCreatePinnedToCore(netTask, "net", 12288, 0, 1, 0, 0);              // core 0, with the WiFi stack
-  statusLeds(v12Volts() >= 10.0f ? GREEN : RED, comColor(), countersOk ? GREEN : RED);
+  if (!sleeping) statusLeds(v12Volts() >= 10.0f ? GREEN : RED, comColor(), countersOk ? GREEN : RED);
   sendHello();
 }
 
