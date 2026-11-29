@@ -87,7 +87,7 @@ a.btn.pri{background:var(--accent);color:var(--on-accent);border-color:var(--acc
 .ftag{position:absolute;left:10px;top:10px;font-size:12px;font-weight:600;background:rgba(255,255,255,.92);color:#14202B;border-radius:10px;padding:4px 8px}
 .zseg{display:flex;gap:6px}.zseg button{flex:1;padding:0 6px}.zseg button.sel{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}
 .serchips{display:flex;gap:8px}.serchip{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px;padding:8px 12px;border-radius:12px;background:var(--card);border:1px solid var(--line)}
-.serchip.cur{border:2px solid var(--fg)}.serchip b{font-size:18px}.serchips.serrows{flex-direction:column}.serchips.serrows .serchip{flex:none;flex-direction:row;align-items:center;gap:10px}.serchips.serrows .serchip>.mut:first-child{flex:1}
+.serchip.cur{border:2px solid var(--fg)}button.serchip{font:inherit;color:inherit;text-align:left;cursor:pointer;min-height:44px}.serchips.serwrap{flex-wrap:wrap}.serchips.serwrap .serchip{flex:1 1 30%}.serchip b{font-size:18px}.serchips.serrows{flex-direction:column}.serchips.serrows .serchip{flex:none;flex-direction:row;align-items:center;gap:10px}.serchips.serrows .serchip>.mut:first-child{flex:1}
 .shotgrid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
 .sg{display:flex;align-items:center;justify-content:center;gap:5px;min-height:38px;border-radius:10px;background:var(--card);border:1px solid var(--line2);font-size:15px}
 .sg .n{font-size:11px;color:var(--mut)}.sg.last{background:var(--last-bg);color:var(--last-ink);border-color:var(--last-bg)}.sg.m b{color:var(--bad)}.sg.x b::after{content:"x";font-size:11px;margin-left:1px}.sg.e{border-style:dashed;background:transparent}
@@ -1265,12 +1265,18 @@ function laneZoom(zoom, F) {                     // Auto, the inner rings the fa
   return '<div class="zseg" role="group" aria-label="Zoom">' + ks.map(k => '<button data-act="zoom" data-z="' + k + '" aria-pressed="' + (zoom === k) + '"' +
     (zoom === k ? ' class="sel"' : '') + '>' + (k === 'auto' ? 'Auto' : k === 'off' ? 'Whole' : k) + '</button>').join('') + '</div>';
 }
-function laneSeries(v, all) {                    // the aggregate groups (tens): the newest three on a phone, all on wider screens
-  if (!v.groups.length) return '';
-  const W = wholeRings(v), gs = all ? v.groups : v.groups.slice(-3), cur = v.groups[v.groups.length - 1];
-  return '<div class="serchips' + (all ? ' serrows' : '') + '">' + gs.map(g => '<span class="serchip' + (g === cur ? ' cur' : '') + '"><span class="mut">Series ' + (g.index + 1) +
-    (all ? ' · shots ' + g.first + '–' + g.last : '') + '</span><b class="num">' + (W ? g.integer : dec(g.decimal)) + '</b>' +
-    (g.x ? '<span class="mut num">' + g.x + 'x</span>' : '') + '</span>').join('') + '</div>';
+// The aggregate groups (tens): the newest three on a phone, all on wider screens. In review (v.all_groups) every series
+// of the session, the one being reviewed marked. Each is a button (user 2026-11-29: the shooter wants the series to be
+// clickable to switch between them quickly): review at its last shot, or, from live, the review of this session there.
+function laneSeries(v, all) {
+  const review = Array.isArray(v.all_groups), list = review ? v.all_groups : v.groups;
+  if (!list.length) return '';
+  const W = wholeRings(v), gs = all || review ? list : list.slice(-3);
+  const cur = review ? list[Math.min(list.length - 1, Math.floor(Math.max(0, v.count - 1) / (v.group_size || 10)))] : list[list.length - 1];
+  return '<div class="serchips' + (all ? ' serrows' : review ? ' serwrap' : '') + '">' + gs.map(g => '<button class="serchip' + (g === cur ? ' cur" aria-current="true' : '') +
+    '" data-act="rseries" data-sid="' + esc(v.series_id) + '" data-stream="' + esc(v.stream || 'scored') + '" data-shot="' + g.last + '" title="Review series ' + (g.index + 1) + '">' +
+    '<span class="mut">Series ' + (g.index + 1) + (all ? ' · shots ' + g.first + '–' + g.last : '') + '</span><b class="num">' + (W ? g.integer : dec(g.decimal)) + '</b>' +
+    (g.x ? '<span class="mut num">' + g.x + 'x</span>' : '') + '</button>').join('') + '</div>';
 }
 function laneGrid(v) {                           // the shots on this target picture, 5 over 5, the newest marked
   const n = v.bull_size <= 20 ? v.bull_size : v.bull_shots.length, W = wholeRings(v);
@@ -1437,7 +1443,7 @@ function tabStrip(items, cur, href, label) {
 function phoneView(t, S) {
   const reviewing = !!(S.review && S.reviewView), v = reviewing ? S.reviewView : t.view;
   const ammo = v.kind === 'ammo' && !!v.ammo, mode = laneMode(t, v, reviewing);
-  if (reviewing) return '<div class="phone lane">' + reviewHead(t, v, ammo) + laneFace(v, mode, S) + reviewDetail(v) + reviewBar(v, ammo) +
+  if (reviewing) return '<div class="phone lane">' + reviewHead(t, v, ammo) + laneFace(v, mode, S) + reviewDetail(v) + (ammo ? '' : laneSeries(v, false)) + reviewBar(v, ammo) +
     sessionNav(v, reviewSiblings(S.seriesList, v.series_id), true) + '</div>';
   if (showSignin(t, S)) return '<div class="phone lane">' + laneHead(t, mode, S) + laneMenu(t, S) + laneSigninScreen(t, S) + '</div>';
   return '<div class="phone lane">' + laneHead(t, mode, S) + laneMenu(t, S) + laneLost(t) + laneClaim(t) + matchBanner(t.match, t, S) + (t.athlete ? laneSignin(t, S, true) : '') + laneModes(t, S) +
@@ -3438,6 +3444,13 @@ async function act(el) {
   if (a === 'rgo') { S.review = {sid: +el.dataset.sid, stream: 'scored', shot: 1}; return refresh(); }   // the next or previous session
   if (a === 'rstream') { S.review.stream = el.dataset.stream; S.review.shot = 1; return refresh(); }
   if (a === 'rnav') return reviewMove(el.dataset.move);
+  if (a === 'rseries') {                         // a series chip: review at its last shot (from live: this session's review)
+    const sid = +el.dataset.sid, shot = +el.dataset.shot;
+    if (!sid || !shot) return;
+    if (S.review && S.review.sid === sid) S.review.shot = shot;
+    else { S.review = {sid: sid, stream: el.dataset.stream === 'sighter' ? 'sighter' : 'scored', shot: shot}; S.gear = false; S.menu = false; }
+    return refresh();
+  }
   if (a === 'wpick' || a === 'wteam' || a === 'worder') {     // watching: kept on this device only
     const w = watchState(store('fet_watch'));
     if (a === 'worder') w.order = el.dataset.o;

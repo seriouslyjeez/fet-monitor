@@ -1298,11 +1298,14 @@ class Core:
         rows = c.execute("SELECT * FROM shots WHERE series_id=? AND stream=? ORDER BY series_no, id",
                          (ser["id"], stream)).fetchall()
         full = len(rows)
+        every = rows
         if upto is not None:
             rows = rows[:max(0, upto)]
         checks, un = self._checks(c, ser["id"])
         view = self._stream_view_rows(c, ser, stream, rows, bull, checks)
         view["full_count"] = full
+        if upto is not None and ser["kind"] != "ammo":         # review: every series of ten, to jump to one (user 2026-11-29)
+            view["all_groups"] = self._groups(every, ser["group_size"])
         if upto is not None:                                    # shot-by-shot review: only what was heard by then
             un = [u for u in un if rows and u["t"] <= rows[-1]["event_ms"]]
         view["unplaced"] = [u for u in un if u["stream"] == stream]
@@ -1312,11 +1315,7 @@ class Core:
         if ser["kind"] == "ammo":
             return self._ammo_view(ser, rows, checks)
         n, bs, gs = len(rows), ser["bull_size"], ser["group_size"]
-        groups = []
-        for i in range(0, n, gs):
-            chunk = rows[i:i + gs]
-            groups.append({"index": i // gs, "first": i + 1, "last": i + len(chunk), "complete": len(chunk) == gs,
-                           **self._aggregate(chunk)})
+        groups = self._groups(rows, gs)
         bull_count = max(1, -(-n // bs))
         idx = bull_count - 1 if bull is None else max(0, min(int(bull), bull_count - 1))
         return {"series_id": ser["id"], "kind": ser["kind"], "stream": stream, "shooter": ser["shooter"], "label": ser["label"],
@@ -1325,6 +1324,14 @@ class Core:
                 "bull_index": idx, "bull_count": bull_count,
                 "bull_shots": [self._brief(r, checks=checks) for r in rows[idx * bs:(idx + 1) * bs]],
                 "last_shot": self._brief(rows[-1], checks=checks) if rows else None, "face": F.view(F.face(ser["face_id"]))}
+
+    def _groups(self, rows, gs: int) -> list:
+        """The series of `gs` shots (tens): their numbers and totals."""
+        out = []
+        for i in range(0, len(rows), gs):
+            chunk = rows[i:i + gs]
+            out.append({"index": i // gs, "first": i + 1, "last": i + len(chunk), "complete": len(chunk) == gs, **self._aggregate(chunk)})
+        return out
 
     def _ammo_view(self, ser, rows, checks=None) -> dict:
         """An ammo test: every shot is drawn relative to the first one, with the live group statistics."""

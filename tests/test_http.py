@@ -134,6 +134,7 @@ class Api(ServerCase):
         st, v2 = self.call("GET", f"/api/v1/series/{sid}?stream=scored&upto=2", token=None)
         self.assertEqual((st, v2["count"], v2["full_count"], v2["ammo"]["spread_cc_mm"]), (200, 2, 3, 5.0))
         self.assertEqual(v2["ammo"]["shots"], 2)
+        self.assertNotIn("all_groups", v2, "an ammo test has no series of ten")
         self.assertEqual(self.call("GET", f"/api/v1/series/{sid}?upto=abc", token=None)[0], 400)
 
 

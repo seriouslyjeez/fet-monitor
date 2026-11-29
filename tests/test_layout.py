@@ -188,6 +188,40 @@ return {atStart, atEnd, now, shot, prev: prev.length, noNext, back: S.reviewView
                 self.assertEqual(v["small"], [], "at least 44 px")
                 self.assertFalse(v["overflow"])
 
+    def test_series_chips_switch_the_review(self):
+        """User 2026-11-29: the shooter wants the "Series" chips to be clickable, to switch between series in review
+        quickly. From live: the review of this session at the end of that series; in review: every series, and a click
+        moves there (phone and tablet)."""
+        init = self.lane(shots=25)
+        script = r"""
+for (let i = 0; i < 80 && !document.querySelector('.face'); i++) await sleep(50);
+const chips = () => Array.from(document.querySelectorAll('button.serchip')).filter(shown);
+const out = {live: chips().map(b => b.dataset.shot)};
+chips()[0].click();                                       // from live: the first series shown
+for (let i = 0; i < 80 && !(S.reviewView && document.querySelector('.revhead')); i++) await sleep(50);
+await sleep(200);
+out.first = [S.review.shot, S.reviewView.count, chips().map(b => b.dataset.shot), (document.querySelector('button.serchip.cur') || {}).dataset.shot];
+const two = chips().find(b => b.dataset.shot === '20');
+two.click();
+for (let i = 0; i < 80 && S.reviewView.count !== 20; i++) await sleep(50);
+await sleep(200);
+out.second = [S.reviewView.count, (document.querySelector('button.serchip.cur') || {}).dataset.shot];
+chips().find(b => b.dataset.shot === '10').click();
+for (let i = 0; i < 80 && S.reviewView.count !== 10; i++) await sleep(50);
+out.back = S.reviewView.count;
+out.small = small('button.serchip');
+out.overflow = overflow();
+return out;"""
+        for size in (PHONE, TABLET):
+            with self.subTest(size=size):
+                v = self.look("/#/t/lane-1", size, "light", script, init)
+                self.assertEqual(v["live"], ["10", "20", "25"], "live: the series of ten so far, each a button")
+                self.assertEqual(v["first"], [10, 10, ["10", "20", "25"], "10"], "the review at the end of series 1, every series listed")
+                self.assertEqual(v["second"], [20, "20"], "series 2, marked")
+                self.assertEqual(v["back"], 10, "and back")
+                self.assertEqual(v["small"], [], "at least 44 px")
+                self.assertFalse(v["overflow"])
+
     def range_of(self, n):
         """n lanes with a named shooter and shots each, as the spectators see them."""
         from fetserver.simtarget import SimTarget
