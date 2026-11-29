@@ -14,11 +14,12 @@ class NotAssigned(Exception):
 
 
 class Client:
-    def __init__(self, server, hw_id, fw, token=None, secure=False, rssi=None):
-        """rssi: a function giving the WiFi signal in dBm (or None), sent with each request: Range Control shows it."""
+    def __init__(self, server, hw_id, fw, token=None, secure=False, rssi=None, panel=None):
+        """rssi: a function giving the WiFi signal in dBm (or None), sent with each request: Range Control shows it.
+        panel: the screen's ID bytes (lib/panel.py), sent the same way."""
         host, _, port = server.partition(":")
         self.host, self.port, self.secure = host, int(port or (443 if secure else 8080)), secure
-        self.hw_id, self.fw, self.token, self.rssi = hw_id, fw, token, rssi
+        self.hw_id, self.fw, self.token, self.rssi, self.panel = hw_id, fw, token, rssi, panel
         self.code = self.code_expires_ms = None
 
     async def _req(self, method, path, body=None, timeout=10):
@@ -28,6 +29,8 @@ class Client:
         r = self.rssi() if self.rssi else None
         if isinstance(r, int):
             hdr["X-FET-Display-RSSI"] = "%d" % r
+        if self.panel:
+            hdr["X-FET-Display-Panel"] = self.panel
         try:
             return await http.arequest(method, self.host, self.port, path, body, hdr, timeout, self.secure)
         except Exception as exc:                       # asyncio's TimeoutError is not an OSError on MicroPython

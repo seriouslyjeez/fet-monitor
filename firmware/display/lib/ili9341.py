@@ -4,7 +4,7 @@
 # TFT_eSPI ("ILI9341_2_DRIVER", as the ESP32 Cheap Yellow Display community reference chooses it): the classic
 # ILI9341 sequence leaves this panel washed-out grey. Credits in NOTICE.
 # Some CYDs (seen 2026-11-14: a board marked TPM408-2.8) show every colour inverted with that sequence: they need the
-# panel's inversion on (0x21), Screen(invert=True), the default here. A board that shows inverted colours with it: False.
+# panel's inversion on (0x21), Screen(invert=True), the default here. Others need it off: lib/panel.py chooses (0.2.4).
 #
 # Drawing goes through small framebuf strips (a whole screen would be 150 KB, more than the heap has next to WiFi):
 # Strip(w, h) is a framebuf.FrameBuffer in RGB565 whose colours are stored high byte first, as the panel wants them,
@@ -55,6 +55,7 @@ class Screen:
         self.dc = Pin(2, Pin.OUT, value=1)
         self.cs = Pin(15, Pin.OUT, value=1)
         self.bl = Pin(21, Pin.OUT, value=0)
+        self.baud = baud
         self.spi = SPI(1, baudrate=baud, sck=Pin(14), mosi=Pin(13), miso=Pin(12))   # HSPI
         self._win = bytearray(4)
         self._cmd(0x01)                      # software reset (the CYD has no reset pin)
@@ -65,6 +66,28 @@ class Screen:
         self._cmd(0x11)                      # sleep out
         time.sleep_ms(120)
         self._cmd(0x29)                      # display on
+
+    def invert(self, on):
+        """The panel's inversion: on (0x21) or off (0x20). The panel shows it at once (nothing to redraw)."""
+        self._cmd(0x21 if on else 0x20)
+
+    def read_id(self):
+        """The panel's ID bytes: RDDID (0x04) and RDID4 (0xD3), 3 bytes each after a dummy byte, read slowly (reading at
+        40 MHz is not reliable). Panels of other makes answer differently: what is read is reported as it is."""
+        out = []
+        try:
+            self.spi.init(baudrate=4_000_000)
+            for cmd in (0x04, 0xD3):
+                self.cs(0)
+                self.dc(0)
+                self.spi.write(bytes((cmd,)))
+                self.dc(1)
+                out.append(self.spi.read(4)[1:])
+                self.cs(1)
+        finally:
+            self.cs(1)
+            self.spi.init(baudrate=self.baud)
+        return out[0], out[1]
 
     def _cmd(self, cmd, data=None):
         self.cs(0)

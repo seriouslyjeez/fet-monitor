@@ -132,6 +132,22 @@ class Portal(unittest.TestCase):
         saved = json.loads(out.split("SAVED ", 1)[1])
         self.assertEqual((saved["password"], saved.get("token")), ("longenough", "fetd_x"), "empty: unchanged; same FeT Monitor: still paired")
 
+    def test_the_screen_colours(self):
+        """User 2026-11-29: some CYDs show black and white swapped: the panel's inversion chosen here too (a kit has no
+        Range Control), kept when the page is saved again without it."""
+        self.start({"ssid": "Club WiFi", "password": "longenough", "server": "192.168.1.20:8080", "invert": "off"})
+        st, _, body = self.req("GET", "/")
+        self.assertIn("Screen colours", body)
+        self.assertIn("value=off style='width:auto' checked", body)
+        self.assertNotIn("value=auto style='width:auto' checked", body)
+        self.req("POST", "/save", urllib.parse.urlencode({"ssid": "Club WiFi", "password": "", "server": "192.168.1.20:8080", "invert": "on"}))
+        out, _ = self.proc.communicate(timeout=5)
+        self.assertEqual(json.loads(out.split("SAVED ", 1)[1])["invert"], "on")
+        self.start({"ssid": "Club WiFi", "password": "longenough", "server": "192.168.1.20:8080", "invert": "off"})
+        self.req("POST", "/save", urllib.parse.urlencode({"ssid": "Club WiFi", "password": "", "server": "192.168.1.20:8080", "invert": "x"}))
+        out, _ = self.proc.communicate(timeout=5)
+        self.assertEqual(json.loads(out.split("SAVED ", 1)[1])["invert"], "off", "nonsense: kept")
+
     def test_home_targets_through_deeptens(self):
         self.start()
         st, _, body = self.req("GET", "/")

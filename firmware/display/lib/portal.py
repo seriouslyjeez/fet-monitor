@@ -131,6 +131,11 @@ class Portal:
             "placeholder='192.168.1.20:8080' value=\"" + html(server) + "\">"
             "<p class=note>At a range: FeT Monitor's IP address and port, as Range Control shows it (e.g. 192.168.1.20:8080). "
             "For your own targets: leave it empty (deepTENS).</p>"
+            "<label>Screen colours</label>" + "".join(
+                "<label style='font-weight:400'><input type=radio name=invert value=" + k + " style='width:auto'" +
+                (" checked" if (v.get("invert") or "auto") == k else "") + "> " + label + "</label>"
+                for k, label in (("auto", "Automatic"), ("on", "Panel inversion on"), ("off", "Panel inversion off"))) +
+            "<p class=note>If black and white look swapped, choose the other one (Range Control and deepTENS can change it too).</p>"
             "<button>Save and restart</button></form>"
             "<p class=note>To come back here later: switch the display off and on 3 times quickly, or tap Setup on its "
             "screen when it cannot reach the WiFi or FeT Monitor.</p>"))
@@ -150,7 +155,11 @@ class Portal:
                 c = config.check(f)
             except ValueError as exc:
                 return 200, {}, self.setup_page(str(exc), dict(f, password="")).encode(), None
-            for k in ("token", "invert", "zoom", "face", "dt_token"):
+            if f.get("invert") in ("auto", "on", "off"):            # the screen's colours (lib/panel.py)
+                c["invert"] = f["invert"]
+            elif self.current.get("invert"):
+                c["invert"] = self.current["invert"]
+            for k in ("token", "zoom", "face", "dt_token"):
                 if k in self.current and c["server"] == self.current.get("server") and c.get("home") == self.current.get("home") \
                         and c.get("kit") == self.current.get("kit"):
                     c[k] = self.current[k]                           # still the same FeT Monitor: keep the pairing

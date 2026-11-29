@@ -12,6 +12,7 @@ import network
 
 import config
 import http
+import panel
 import portal
 import ui
 import wifi
@@ -21,6 +22,12 @@ from xpt2046 import Touch
 from fetdisplay import VERSION  # noqa: E402  (its own module: the flash station asks it without starting the display)
 
 s = Screen()
+try:
+    PANEL = panel.id_text(*s.read_id())               # what kind of panel (Range Control and deepTENS show it)
+except Exception as exc:                               # never stop the display for it
+    print("panel id not read:", exc)
+    PANEL = None
+print("panel id:", PANEL)
 s.light(True)
 t = Touch()
 page = ui.Page(s, t)
@@ -110,7 +117,7 @@ def paired(cfg):
     import target
 
     cl = client.Client(cfg["server"], HW_ID, VERSION, cfg.get("token"), secure=bool(cfg.get("home")) and not cfg.get("plain_http"),
-                       rssi=lambda: wifi.rssi(sta))
+                       rssi=lambda: wifi.rssi(sta), panel=PANEL)
     boot = machine.Pin(0, machine.Pin.IN, machine.Pin.PULL_UP)
     st = {"v": None, "at": 0, "done": False, "problem": None, "dirty": True, "screen": "target", "buttons": [],
           "dismissed": False, "drawn": (None, None, None, None), "kp": None,
@@ -129,6 +136,11 @@ def paired(cfg):
         return v["server_time_ms"] + time.ticks_diff(time.ticks_ms(), st["at"]) if v else None
 
     def got(v):
+        inv = v.get("invert")
+        if inv in panel.CHOICES and inv != cfg.get("invert", "auto"):     # chosen in Range Control or on deepTENS
+            cfg["invert"] = inv
+            config.save(cfg)
+            s.invert(panel.wants_invert(inv, PANEL))
         old = st["v"]
         st["v"], st["at"], st["problem"], st["dirty"] = v, time.ticks_ms(), None, True
         if old is None or (old.get("athlete") or {}).get("public_name") != (v.get("athlete") or {}).get("public_name"):
@@ -645,6 +657,7 @@ def reach(cfg):
 def run():
     page.show([("FeT Display", 3, ui.FG), (VERSION, 2, ui.DIM)], footer=FOOTER)
     cfg = config.load()
+    s.invert(panel.wants_invert((cfg or {}).get("invert"), PANEL))
     if t.cal is None or t.pressed():                   # a new display, or a finger on the screen at power-on
         import calibrate
         calibrate.calibrate(s, t, tick)
