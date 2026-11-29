@@ -462,6 +462,11 @@ class Core:
         version = "FeT target " + h["fw"]
         if h["authenticated"]:
             if t["key_fp"] != h["key_fp"] or t["target_boot"] is None or h["boot"] > t["target_boot"]:
+                # Asleep before this start (put to sleep and not woken since): asleep again. A board restarts by itself
+                # (power, its WiFi safety net) and starts awake: the targets of a closed range came on one by one
+                # during the week (user 2026-11-29: "We had put all the targets to sleep, no one pushed the wake
+                # button. But somehow all the targets were on").
+                again = t["key_fp"] == h["key_fp"] and t["target_boot"] is not None and self._sleep_wanted(c, device_id)
                 c.execute("""UPDATE targets SET key_fp=?, target_boot=?, target_cmd_id=2, target_settings_id=?,
                              arduino_version=?, board_rev=?, target_asleep=0 WHERE device_id=?""",
                           (h["key_fp"], h["boot"], h["settings_id"], version, h["rev"], device_id))
@@ -469,6 +474,9 @@ class Core:
                 for i, verb in ((1, "get"), (2, "status")):                     # ... and its status (the trip point)
                     c.execute("INSERT INTO commands (device_id, type, line, created_ms) VALUES (?,?,?,?)",
                               (device_id, "target", make_command(h["boot"], i, verb, None, key).rstrip("\n"), self.now_ms()))
+                if again:
+                    log.info("FeT target %s: asleep before its start %d: put to sleep again", device_id, h["boot"])
+                    self._queue_target(c, device_id, "sleep")
             elif h["boot"] == t["target_boot"] and self._sleep_wanted(c, device_id):
                 self._queue_target(c, device_id, "status")        # woken by its lights button? (it says hello then)
             elif h["boot"] < t["target_boot"] and not self._probe_pending(c, device_id):

@@ -97,10 +97,53 @@ class Sleep(Base):
         n = len(self.lines())
         self.send("target_hello", hello(3))
         self.assertEqual(len(self.lines()), n, "awake: a repeated hello asks nothing")
-        self.core.target_command("t1", "sleep")
-        self.send("target_reply", signed("FT1 R b=3 i=5 r=ok"))
         self.send("target_hello", hello(4))
-        self.assertEqual(self.asleep(), 0, "a new start: awake (sleep is not saved)")
+        self.assertEqual(self.lines()[-2:], ["FT1 C b=4 i=1 get", "FT1 C b=4 i=2 status"], "awake before: left awake")
+
+    def test_asleep_before_a_restart_asleep_again(self):
+        """User 2026-11-29: the targets of a closed range, all put to sleep, came on one by one during the week (a
+        board restarts by itself, and started awake)."""
+        self.bound()
+        self.core.target_command("t1", "sleep")
+        self.send("target_reply", signed("FT1 R b=3 i=3 r=ok"))
+        self.send("target_hello", hello(4))
+        self.assertEqual(self.lines()[-3:], ["FT1 C b=4 i=1 get", "FT1 C b=4 i=2 status", "FT1 C b=4 i=3 sleep"])
+        self.send("target_reply", signed("FT1 R b=4 i=2 r=ok k=0a0b0c0d up=5 d=0 q=0 sl=0"))
+        self.assertEqual(self.asleep(), 0, "awake until it says otherwise")
+        self.send("target_reply", signed("FT1 R b=4 i=3 r=ok"))
+        self.assertEqual(self.asleep(), 1)
+        self.send("target_hello", hello(5))
+        self.assertEqual(self.lines()[-1], "FT1 C b=5 i=3 sleep", "and again at the next start")
+
+    def test_a_sleep_not_answered_yet_still_counts(self):
+        self.bound()
+        self.core.target_command("t1", "sleep")                 # sent; the board restarted before it answered
+        self.send("target_hello", hello(4))
+        self.assertEqual(self.lines()[-1], "FT1 C b=4 i=3 sleep")
+
+    def test_woken_before_the_restart_stays_awake(self):
+        self.bound()
+        self.core.target_command("t1", "sleep")
+        self.send("target_reply", signed("FT1 R b=3 i=3 r=ok"))
+        self.core.target_command("t1", "wake")
+        self.send("target_reply", signed("FT1 R b=3 i=4 r=ok"))
+        self.send("target_hello", hello(4))
+        self.assertNotIn("sleep", self.lines()[-1])
+        self.core.target_command("t1", "sleep")                 # its lights button woke it (the status said so)
+        self.send("target_reply", signed("FT1 R b=4 i=3 r=ok"))
+        self.send("target_hello", hello(4))
+        self.send("target_reply", signed("FT1 R b=4 i=4 r=ok k=0a0b0c0d up=5 d=0 q=0 sl=0"))
+        self.send("target_hello", hello(5))
+        self.assertNotIn("sleep", self.lines()[-1], "woken by its button: awake")
+
+    def test_a_new_key_is_a_new_board(self):
+        self.bound()
+        self.core.target_command("t1", "sleep")
+        self.send("target_reply", signed("FT1 R b=3 i=3 r=ok"))
+        key2 = bytes(range(2, 34))
+        self.core.add_target_key(key2, "test")
+        self.send("target_hello", hello(9, key=key2, fp=key_fingerprint(key2)))
+        self.assertNotIn("sleep", self.lines()[-1], "given a new key (the flash station): not put to sleep")
 
     def test_taking_control_wakes_it_once(self):
         self.bound()
