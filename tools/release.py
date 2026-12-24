@@ -19,8 +19,8 @@ image    : the SD card images GitHub Actions built for server release v<ver> (.g
            and FeT TV's): downloads them and their IMAGE-SHA256SUMS, checks each hash here, signs -> IMAGE-SHA256SUMS.sig,
            uploads that (with --publish)
 
-Each folder gets SHA256SUMS and SHA256SUMS.sig (ssh-keygen -Y sign with your release key; it asks for the key's
-passphrase), and the signature is checked against fetserver/release_signers before anything is published. Without
+Each folder gets SHA256SUMS and SHA256SUMS.sig (ssh-keygen -Y sign with your release key, kept in
+1Password, which asks you to approve; or --key <private key file>), and the signature is checked against fetserver/release_signers before anything is published. Without
 --publish it prints the `gh release create` command; with --publish it runs it after you confirm. Tags: v<ver> for the
 server, fw-<ver> for FeT Bridge firmware, tgt-<ver> / esp32-<ver> for FeT target firmware (what the Pi looks for), display-<ver> for FeT Display (what
 deepTENS's "Program a display" installs).
@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import os
 import re
 import shutil
 import subprocess
@@ -40,7 +41,8 @@ sys.path.insert(0, str(ROOT))
 from fetserver.firmware import BadImage, inspect  # noqa: E402
 from fetserver.releases import SIGN_NAMESPACE, SIGNERS, ReleaseError, check_archive, parse_sums, verify_signature  # noqa: E402
 
-KEY = Path.home() / ".ssh" / "fet-monitor-release"
+KEY = Path.home() / ".ssh" / "fet-monitor-release.pub"    # the public half: the private key stays in 1Password
+AGENT = Path.home() / "Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock"   # 1Password's SSH agent
 
 
 def published(tag: str) -> str:
@@ -71,8 +73,13 @@ def sign(sums: Path, key: Path) -> None:
     sig = sums.with_name(sums.name + ".sig")
     if sig.exists():
         sig.unlink()
-    print(f"Signing {sums} with {key} (enter the key's passphrase):")
-    subprocess.run(["ssh-keygen", "-Y", "sign", "-f", str(key), "-n", SIGN_NAMESPACE, str(sums)], check=True)
+    env = dict(os.environ)
+    if key.suffix == ".pub" and AGENT.exists():                       # ssh-keygen then asks the agent to sign
+        env["SSH_AUTH_SOCK"] = str(AGENT)
+        print(f"Signing {sums} with {key.name}: approve it in 1Password.")
+    else:
+        print(f"Signing {sums} with {key} (enter the key's passphrase):")
+    subprocess.run(["ssh-keygen", "-Y", "sign", "-f", str(key), "-n", SIGN_NAMESPACE, str(sums)], check=True, env=env)
     verify_signature(sums.read_bytes(), sig.read_bytes(), SIGNERS)      # the same check the Pi makes
     print("Signature verified against fetserver/release_signers.")
 

@@ -1,7 +1,8 @@
 # Releasing (maintainer)
 
-Every release is signed with the FeT Monitor release key (`~/.ssh/fet-monitor-release`, ed25519, passphrase
-protected). The Pi installs only releases whose `SHA256SUMS` carries a valid signature by a key in
+Every release is signed with the FeT Monitor release key (ed25519). It is kept in 1Password: turn on its SSH agent;
+`tools/release.py` signs through it (only `~/.ssh/fet-monitor-release.pub` is on disk) and 1Password asks you to approve.
+Keep an offline copy of the private key. The Pi installs only releases whose `SHA256SUMS` carries a valid signature by a key in
 `fetserver/release_signers`, and only files listed in it with a matching hash.
 
 Fingerprint: `SHA256:X50vi9/xw7zvNVO6SyaLsVb7yWCg/Uoe2Yy0am0J6B8`.
