@@ -129,6 +129,7 @@ class DeepTens:
         self.next_mark = 0.0
         self.next_lanes, self.lanes_sent_at, self.last_lanes = 0.0, 0.0, None
         self.next_signins, self.next_tick, self.signin_acks = 0.0, 0.0, []
+        self.coach_acks, self.coach_watch = [], False   # deepTENS coaches: how their actions went; is one looking
         # Hosted virtual matches (P4 stage 5, fetserver/hosted.py): what deepTENS said, kept on disk so a synchronized
         # match still starts and runs here when the internet is down.
         self.hosted_path = Path(data_dir) / "deeptens-hosted.json" if data_dir is not None else None
@@ -253,10 +254,12 @@ class DeepTens:
             if self.roster_path is not None and self.roster_path.exists():
                 self.roster_path.unlink()
             self.signin_acks, self.action_acks = [], []
+            self.coach_acks, self.coach_watch = [], False
             self.hosted_rev, self.registered = None, set()
             if self.hosted_path is not None and self.hosted_path.exists():
                 self.hosted_path.unlink()
         self.core.hosted.set_matches([])                # its hosted matches went with it
+        self.core.coaching.end_remote()
         self.core.athletes.end_all("unlinked")          # athletes signed in through it are signed out
         with self.core.db.write() as c:                 # what was waiting belonged to that link
             c.execute("DELETE FROM deeptens_outbox")
@@ -395,6 +398,7 @@ class DeepTens:
         its current shots, no name."""
         c = self.core.db.conn()
         out = []
+        coaching = self.coach_watch or self.core.coaching.any_remote()
         for t in self.core.list_targets(staff=True):     # the athlete's id for their coaches (never shown on the board)
             if t["lane"] is None:
                 continue
@@ -406,6 +410,9 @@ class DeepTens:
             if t.get("athlete"):                        # for their coaches (P2); deepTENS never shows it on the board
                 lane["athlete_id"] = t["athlete"]["athlete_id"]
                 lane["control"] = self.core.athletes.control_of(c, t["device_id"])   # the athlete's phone (user 2026-11-22)
+                lane["mode"] = t["mode"]
+            if coaching or (t.get("athlete") and t.get("coaching")):      # the coach page, and the athlete's Yes on their phone
+                lane.update(self.core.coaching.remote_lane(c, t["device_id"], self.core.now_ms()))
                 lane["mode"] = t["mode"]
             if mi:
                 m = c.execute("SELECT m.name, m.publish_deeptens, c.publish_deeptens AS cpub, c.name AS cname FROM matches m "
@@ -564,7 +571,7 @@ class DeepTens:
             self._signins(now)
             if not self.linked:
                 return 1.0
-        live = self.lane_board or bool(self.core.athletes.open_sessions())   # coaches follow signed-in athletes
+        live = self.lane_board or self.coach_watch or bool(self.core.athletes.open_sessions()) or self.core.coaching.any_remote()
         if live and self.linked and now >= self.next_lanes and now - self.last_ok < CONNECTED_S:
             self._send_lanes(now)
         nxt = min(self.next_hb, self.next_send if self.outbox_count() else self.next_hb, self.next_tick, self.next_signins, self.next_hosted)
@@ -653,15 +660,18 @@ class DeepTens:
         acks, self.signin_acks = self.signin_acks + self.core.athletes.take_claim_news(), []   # and how posters' claims went
         done, self.action_acks = self.action_acks, []
         try:
-            st, r = self._call("/signins", {"acks": acks, "action_acks": done})
+            coached, self.coach_acks = self.coach_acks, []
+            st, r = self._call("/signins", {"acks": acks, "action_acks": done, "coach_acks": coached})
         except OSError:
             self.signin_acks, self.action_acks = acks + self.signin_acks, done + self.action_acks
+            self.coach_acks = coached + self.coach_acks
             return
         if st == 401:
             self._forget(remotely=True)
             return
         if st != 200:
             self.signin_acks, self.action_acks = acks + self.signin_acks, done + self.action_acks
+            self.coach_acks = coached + self.coach_acks
             return
         for s in r.get("signins", []) if isinstance(r.get("signins"), list) else []:
             if isinstance(s, dict) and isinstance(s.get("id"), int):
@@ -674,7 +684,13 @@ class DeepTens:
             if isinstance(a, dict) and isinstance(a.get("id"), int):
                 ok, why = self.core.athletes.phone_action(a)
                 self.action_acks.append({"id": a["id"], "ok": ok, "why": why})
-        if self.signin_acks or self.action_acks or self.core.athletes.claim_news:
+        self.coach_watch = r.get("coaching_watch") is True
+        for a in r.get("coach_actions", []) if isinstance(r.get("coach_actions"), list) else []:
+            if isinstance(a, dict) and type(a.get("id")) is int:
+                ok, why = self.core.coaching.remote(a)
+                self.coach_acks.append({"id": a["id"], "ok": ok, "why": why})
+                self.next_lanes = now                    # the coach is waiting to see it
+        if self.signin_acks or self.action_acks or self.coach_acks or self.core.athletes.claim_news:
             self.next_signins = now                      # say how it went at once (the phone is waiting)
 
     def _poll(self, now: float) -> float:

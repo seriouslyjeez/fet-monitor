@@ -37,7 +37,8 @@ class SigninError(ValueError):
 
 
 PHONE_LEASE_MS = 10 * 60 * 1000                  # renewed every round while the session lasts (tick)
-PHONE_ACTIONS = ("control_phone", "control_lane", "practice", "sighters", "new_series", "signout")
+PHONE_ACTIONS = ("control_phone", "control_lane", "practice", "sighters", "new_series", "signout",
+                 "coach_yes", "coach_no", "coach_end")
 
 
 def phone_client(session_id: int) -> str:
@@ -114,7 +115,7 @@ class Athletes:
         dt = self.core.deeptens
         if dt is None or not dt.roster_fresh():
             return []
-        return [{k: a.get(k) for k in ("athlete_id", "number", "name", "public_name")} for a in dt.roster.get("athletes", []) if isinstance(a, dict)]
+        return [{k: a[k] for k in ("athlete_id", "number", "name", "public_name", "coaches") if k in a} for a in dt.roster.get("athletes", []) if isinstance(a, dict)]
 
     # --------------------------------------------------------------------------------------------- signing in/out
     @staticmethod
@@ -122,8 +123,12 @@ class Athletes:
         if not isinstance(a, dict) or not isinstance(a.get("athlete_id"), int) or isinstance(a.get("athlete_id"), bool):
             raise SigninError("deepTENS sent no athlete")
         name = str(a.get("name") or "").strip()[:80] or "Athlete"
-        return {"athlete_id": a["athlete_id"], "number": str(a.get("number") or "")[:6] or None, "name": name,
-                "public_name": str(a.get("public_name") or "").strip()[:60] or "Athlete"}
+        out = {"athlete_id": a["athlete_id"], "number": str(a.get("number") or "")[:6] or None, "name": name,
+               "public_name": str(a.get("public_name") or "").strip()[:60] or "Athlete"}
+        if "coaches" in a:                  # under 13: only these deepTENS coaches may connect (coaching.py); garbled: none
+            ids = a["coaches"] if isinstance(a["coaches"], list) else []
+            out["coaches"] = [i for i in ids if type(i) is int][:100]
+        return out
 
     def sign_in(self, device_id: str, athlete: dict, via: str, claim: Optional[dict] = None) -> dict:
         """Sign an athlete in at a target. A lane in use is refused (sign out first); the athlete's session on another
@@ -161,9 +166,10 @@ class Athletes:
             else:
                 seg = c.execute("SELECT mode FROM segments WHERE device_id=? AND ended_ms IS NULL ORDER BY id DESC LIMIT 1", (device_id,)).fetchone()
                 core._mode_change(c, device_id, seg["mode"] if seg else "practice", a["public_name"], True, None, a["public_name"], now)
-            sid = c.execute("INSERT INTO athlete_sessions (device_id, lane, athlete_id, number, name, public_name, via, started_ms, last_ms) "
-                            "VALUES (?,?,?,?,?,?,?,?,?)", (device_id, t["lane"], a["athlete_id"], a["number"], a["name"], a["public_name"],
-                                                         via, claim["made_ms"] if claim else now, now)).lastrowid
+            sid = c.execute("INSERT INTO athlete_sessions (device_id, lane, athlete_id, number, name, public_name, via, started_ms, last_ms, coaches_json) "
+                            "VALUES (?,?,?,?,?,?,?,?,?,?)", (device_id, t["lane"], a["athlete_id"], a["number"], a["name"], a["public_name"],
+                                                           via, claim["made_ms"] if claim else now, now,
+                                                           json.dumps(a["coaches"]) if "coaches" in a else None)).lastrowid
             out = self.on(c, device_id)
         self._rotate(device_id, now)
         if claim is None:                                # someone signed in at the lane: a claim waiting there gives way
@@ -328,7 +334,12 @@ class Athletes:
             r = c.execute("SELECT * FROM athlete_sessions WHERE device_id=? AND ended_ms IS NULL ORDER BY id DESC LIMIT 1", (did,)).fetchone()
             if r is None or r["athlete_id"] != aid:
                 return False, "you are not signed in on this lane"
-            if action == "signout":
+            if action in ("coach_yes", "coach_no"):
+                self.core.coaching.answer_at_athlete(did, a.get("ref"), action == "coach_yes")
+            elif action == "coach_end":
+                if not self.core.coaching.dismiss_at_athlete(did):
+                    return False, "no coach is connected"
+            elif action == "signout":
                 self.sign_out(did, "signout", athlete_id=aid)
             elif action in ("control_phone", "control_lane"):
                 self.set_control(did, aid, action[8:])

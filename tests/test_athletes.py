@@ -23,6 +23,7 @@ class Fake(FakeDeepTens):
         self.pending = []                  # phone sign-ins waiting for the Pi
         self.acks = []
         self.actions, self.action_acks = [], []   # the phones' lane actions, and how they went
+        self.coach_actions, self.coach_acks, self.watch = [], [], False
         self.idle = 15
         self.pin_calls = 0
 
@@ -37,7 +38,9 @@ class Fake(FakeDeepTens):
                 self.action_acks += body.get("action_acks", [])
                 out, self.pending = self.pending, []
                 acts, self.actions = self.actions, []
-                return 200, {"signins": out, "actions": acts}
+                self.coach_acks += body.get("coach_acks", [])
+                cacts, self.coach_actions = self.coach_actions, []
+                return 200, {"signins": out, "actions": acts, "coach_actions": cacts, "coaching_watch": self.watch}
             if path == "/api/monitor/v1/roster":
                 return 200, {"range": {"id": 3, "name": "Riverside"}, "members": self.members, "athletes": self.athletes,
                              "signin_idle_min": self.idle}

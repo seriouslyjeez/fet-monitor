@@ -595,6 +595,12 @@ MIGRATIONS = [
     );
     CREATE INDEX coach_sessions_lane ON coach_sessions (device_id, state);
     """,
+    """
+    -- Coaches from deepTENS (docs/PLAN-coach.md, stage 3): the coach's name as the lane shows it, and, for a signed-in
+    -- athlete under 13, the only deepTENS coaches (those a parent approved) who may connect to their lane (NULL: any).
+    ALTER TABLE coach_sessions ADD COLUMN coach_name TEXT;
+    ALTER TABLE athlete_sessions ADD COLUMN coaches_json TEXT;
+    """,
 ]
 
 

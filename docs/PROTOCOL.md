@@ -521,3 +521,13 @@ Lines are stored once by identity (a repeat is acknowledged again; other content
 owner's own targets on deepTENS are taken; others are refused, and the kit counts them and does not send them again.
 401 `pending` until the code is typed, `none` when the kit was removed (it asks for a new code); 400: not a kit, or a
 malformed request.
+
+## Coaches through deepTENS
+
+The Monitor's sign-in round (`POST /api/monitor/v1/signins`) also carries coaching (FeT Monitor `fetserver/coaching.py`,
+deepTENS `monitors/coaching.py`). Sent: `coach_acks` `[{id, ok, why}]`. Returned: `coach_actions`
+`[{id, coach (deepTENS user id), name, lane, action: "ask"|"end"|"sights"|"mode", sights?, cpr?, clicks?, mode?,
+new_series?}]` and `coaching_watch` (a coach's page is open: send every lane). A lane in `/lanes` then carries
+`coach_why_not`, `coaching` `{id, coach (null: a coach of this Monitor), name, state, via}` and, for the connected
+deepTENS coach, `sights`. An athlete under 13 is sent with `coaches`: the only deepTENS user ids that may connect. A
+phone action may be `coach_yes` / `coach_no` (with `ref`, the request's id) or `coach_end`.

@@ -6,6 +6,8 @@ athlete changes, when the lane enters a match, and when this server restarts. Th
 every look and every action of a coach goes through _active()."""
 from __future__ import annotations
 
+import json
+
 from .core import BadRequest, Forbidden, NotFound
 from .firmware import version_tuple
 
@@ -14,6 +16,7 @@ IDLE_MS = 30 * 60 * 1000
 OPEN = "('requested','active')"
 SIGHT_ACTIONS = ("start", "show", "hide", "group", "end")
 MODES = ("practice", "sighter")
+DT = "dt:"                                  # a deepTENS coach: "dt:<user id>" (a local user name has no colon)
 MAX_CLICKS = 200
 DISPLAY_FW = (0, 4, 0)                     # the first FeT Display that shows the request
 
@@ -80,6 +83,14 @@ class Coaching:
         """The lane's paired display (its row), or None."""
         return c.execute("SELECT * FROM lane_displays WHERE device_id=?", (device_id,)).fetchone()
 
+    def child_refusal(self, c, device_id: str, coach: str):
+        """An athlete under 13 signed in here: only a deepTENS coach their parent approved (user 2026-12-24)."""
+        r = c.execute("SELECT coaches_json FROM athlete_sessions WHERE device_id=? AND ended_ms IS NULL ORDER BY id DESC LIMIT 1",
+                      (device_id,)).fetchone()
+        if r is None or r["coaches_json"] is None or coach in [DT + str(i) for i in json.loads(r["coaches_json"])]:
+            return None
+        return "this athlete is under 13: only a coach their parent approved on deepTENS can connect"
+
     def cannot_ask(self, c, device_id: str, now: int):
         """Why nobody at this lane could say Yes now, or None."""
         d = self._display(c, device_id)
@@ -98,7 +109,8 @@ class Coaching:
         r = self._current(c, device_id, now)
         if r is None:
             return None
-        return {"id": r["id"], "coach": r["coach"], "state": r["state"], "via": "page" if self._display(c, device_id) is None else "display"}
+        return {"id": r["id"], "coach": r["coach_name"] or r["coach"], "state": r["state"],
+                "via": "page" if self._display(c, device_id) is None else "display"}
 
     # ------------------------------------------------------------------------------------------------ the coach
     def lanes(self, coach: str) -> list:
@@ -109,11 +121,12 @@ class Coaching:
             state = "free" if r is None else "busy" if r["coach"] != coach else r["state"]
             a = t["athlete"]
             out.append({"device_id": t["device_id"], "name": t["name"], "lane": t["lane"], "online": t["online"],
-                        "athlete": a["name"] if a else None, "mode": t["mode"], "shots": t["view"]["count"],
-                        "in_match": bool(t["match"]), "why_not": self.cannot_ask(c, t["device_id"], now), "state": state})
+                        "athlete": a["public_name"] if a else None, "mode": t["mode"], "shots": t["view"]["count"],
+                        "in_match": bool(t["match"]), "why_not": self.child_refusal(c, t["device_id"], coach) or self.cannot_ask(c, t["device_id"], now),
+                        "state": state})
         return out
 
-    def ask(self, coach: str, device_id: str) -> dict:
+    def ask(self, coach: str, device_id: str, name=None) -> dict:
         self.tick()
         now = self.core.now_ms()
         with self.core.db.write() as c:
@@ -125,11 +138,11 @@ class Coaching:
                 if r["coach"] != coach:
                     raise Forbidden("another coach has this lane")
                 return {"state": r["state"]}
-            why = self.cannot_ask(c, device_id, now)
+            why = self.child_refusal(c, device_id, coach) or self.cannot_ask(c, device_id, now)
             if why:
                 raise Forbidden(why)
-            c.execute("INSERT INTO coach_sessions (device_id, coach, state, athlete_session, asked_ms, last_ms) "
-                      "VALUES (?,?,'requested',?,?,?)", (device_id, coach, self._athlete_session(c, device_id), now, now))
+            c.execute("INSERT INTO coach_sessions (device_id, coach, coach_name, state, athlete_session, asked_ms, last_ms) "
+                      "VALUES (?,?,?,'requested',?,?,?)", (device_id, coach, name or coach, self._athlete_session(c, device_id), now, now))
         self._changed(device_id)
         return {"state": "requested"}
 
@@ -160,7 +173,7 @@ class Coaching:
                       "FROM targets t WHERE t.device_id=?", (device_id,)).fetchone()
         t = self.core.target_entry(c, r, now)
         return {"device_id": device_id, "name": t["name"], "lane": t["lane"], "online": t["online"], "mode": t["mode"],
-                "athlete": t["athlete"]["name"] if t["athlete"] else None, "view": t["view"],
+                "athlete": t["athlete"]["public_name"] if t["athlete"] else None, "view": t["view"],
                 "sights": self.core.sights_state(c, device_id, shots=True, reveal=True), "sights_cpr": r["sights_cpr"]}
 
     def _touch(self, coach: str, device_id: str) -> None:
@@ -228,3 +241,66 @@ class Coaching:
 
     def dismiss_at_display(self, device_id: str) -> bool:
         return self._end(device_id, "shooter")
+
+    def answer_at_athlete(self, device_id: str, session_id, accept: bool) -> None:
+        """Yes or No from the signed-in athlete's phone (athletes.phone_action checks it is theirs): as the lane's page."""
+        self.tick()
+        now = self.core.now_ms()
+        with self.core.db.write() as c:
+            if accept and self._display(c, device_id) is not None:
+                raise Forbidden("say yes on the lane's display")
+            self._answer(c, device_id, session_id, accept, now)
+        self._changed(device_id)
+
+    def dismiss_at_athlete(self, device_id: str) -> bool:
+        return self._end(device_id, "shooter")
+
+    # ------------------------------------------------------------------------------------------- deepTENS coaches
+    def remote(self, a: dict) -> tuple:
+        """One thing a coach asked on deepTENS (deeptens.py): (ok, why). deepTENS has checked they are a coach of this
+        range; the lane's rules are checked here, as for a coach signed in on this Monitor."""
+        uid, lane, action = a.get("coach"), a.get("lane"), a.get("action")
+        if type(uid) is not int or type(lane) is not int:
+            return False, "unknown action"
+        coach = DT + str(uid)
+        t = self.core.db.conn().execute("SELECT device_id FROM targets WHERE lane=? AND removed=0 AND banned=0", (lane,)).fetchone()
+        if t is None:
+            return False, f"lane {lane} is not on this FeT Monitor any more"
+        did = t["device_id"]
+        try:
+            if action == "ask":
+                self.ask(coach, did, str(a.get("name") or "Coach").strip()[:40] or "Coach")
+            elif action == "end":
+                self.end(coach, did)
+            elif action == "sights":
+                self.sights(coach, did, a.get("sights"), a.get("cpr"), a.get("clicks"))
+            elif action == "mode":
+                self.mode(coach, did, a.get("mode"), a.get("new_series") is True)
+            else:
+                return False, "unknown action"
+        except (BadRequest, Forbidden, NotFound) as exc:
+            return False, str(exc)
+        return True, ""
+
+    def remote_lane(self, c, device_id: str, now: int) -> dict:
+        """What deepTENS is told about coaching on a lane (its coach page, and the signed-in athlete's)."""
+        r = self._current(c, device_id, now)
+        out = {"coach_why_not": self.cannot_ask(c, device_id, now)}
+        if r is None:
+            return out
+        remote = r["coach"].startswith(DT)
+        out["coaching"] = {"id": r["id"], "coach": int(r["coach"][len(DT):]) if remote else None, "name": r["coach_name"] or r["coach"],
+                           "state": r["state"], "via": "page" if self._display(c, device_id) is None else "display"}
+        if remote and r["state"] == "active":
+            s = self.core.sights_state(c, device_id, shots=True, reveal=True)
+            if s is not None:
+                out["sights"] = {k: s.get(k) for k in ("show", "cpr", "ready", "min_shots", "points", "center_h", "clicks", "suggested")}
+        return out
+
+    def any_remote(self) -> bool:
+        return self.core.db.conn().execute("SELECT 1 FROM coach_sessions WHERE state IN " + OPEN + " AND coach LIKE 'dt:%' LIMIT 1").fetchone() is not None
+
+    def end_remote(self) -> None:
+        """Unlinked: deepTENS coaches can no longer see or act."""
+        for r in self.core.db.conn().execute("SELECT device_id FROM coach_sessions WHERE state IN " + OPEN + " AND coach LIKE 'dt:%'").fetchall():
+            self._end(r["device_id"], "unlinked")

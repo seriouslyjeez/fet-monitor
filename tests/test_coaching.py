@@ -10,6 +10,7 @@ from fetserver.coaching import IDLE_MS, REQUEST_MS
 from fetserver.core import BadRequest, Core, Forbidden, NotFound
 from fetserver.db import Database
 from fetserver.server import make_server
+from tests.test_athletes import Case
 from tests.test_control import ALICE, BOB, CtlCase
 
 
@@ -269,3 +270,103 @@ class Http(CtlCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DeepTensCoach(Case):
+    """A coach on deepTENS: asked and acted through the sign-in round; the same rules, checked here."""
+
+    def setUp(self):
+        super().setUp()
+        self.core.acquire_control("lane-1", ALICE, "Alice")
+        self.co, self.n = self.core.coaching, 0
+
+    def coach(self, action, uid=9, **kw):
+        self.n += 1
+        lane = self.target()["lane"]
+        self.fake.coach_actions.append(dict(kw, id=self.n, coach=uid, name="Kim Coach", lane=lane, action=action))
+        self.step(3)
+        self.step(3)
+        ack = next(a for a in self.fake.coach_acks if a["id"] == self.n)
+        return ack["ok"], ack["why"]
+
+    def yes(self):
+        self.co.answer("lane-1", ALICE, self.target()["coaching"]["id"], True)
+
+    def lane(self):
+        return next(x for x in self.dt.lanes_payload() if x["lane"] == self.target()["lane"])
+
+    def test_ask_yes_act_end(self):
+        self.assertEqual(self.coach("ask"), (True, ""))
+        self.assertEqual(self.target()["coaching"]["coach"], "Kim Coach")
+        c = self.lane()["coaching"]
+        self.assertEqual((c["coach"], c["name"], c["state"]), (9, "Kim Coach", "requested"))
+        self.assertEqual(self.coach("mode", mode="sighter")[0], False, "not before Yes")
+        self.yes()
+        self.assertEqual(self.coach("mode", mode="sighter"), (True, ""))
+        self.assertEqual(self.target()["mode"], "sighter")
+        self.assertEqual(self.coach("mode", uid=10, mode="practice")[0], False, "another coach")
+        self.assertEqual(self.coach("sights", sights="start"), (False, self.fake.coach_acks[-1]["why"]))   # sighters: no sights
+        self.coach("mode", mode="practice")
+        self.assertEqual(self.coach("sights", sights="start", cpr=4), (True, ""))
+        self.assertIn("sights", self.lane())
+        self.assertEqual(self.coach("end"), (True, ""))
+        self.assertIsNone(self.target()["coaching"])
+
+    def test_nothing_about_coaching_is_sent_unless_wanted(self):
+        self.assertNotIn("coaching", self.lane())
+        self.assertNotIn("coach_why_not", self.lane())
+        self.fake.watch = True
+        self.step(3)
+        self.assertIn("coach_why_not", self.lane())
+
+    def test_a_child_takes_only_an_approved_coach(self):
+        self.a.sign_in("lane-1", {"athlete_id": 50, "name": "Kid Small", "public_name": "K. S.", "coaches": [9]}, "staff")
+        self.core.acquire_control("lane-1", ALICE, "Alice")
+        ok, why = self.coach("ask", uid=10)
+        self.assertEqual((ok, "under 13" in why), (False, True))
+        with self.assertRaisesRegex(Forbidden, "under 13"):
+            self.co.ask("rivera", "lane-1")              # a local coach: the Monitor cannot know a parent approved
+        self.assertIn("under 13", self.co.lanes("rivera")[0]["why_not"] or "")
+        self.assertEqual(self.coach("ask", uid=9), (True, ""))
+
+    def test_the_coach_sees_a_signed_in_athletes_public_name_only(self):
+        self.a.pin_sign_in("lane-1", "123456", "2580")
+        self.core.acquire_control("lane-1", ALICE, "Alice")
+        row = lambda: next(x for x in self.co.lanes("rivera") if x["device_id"] == "lane-1")
+        self.assertEqual(row()["athlete"], "J. S.")
+        self.co.ask("rivera", "lane-1")
+        self.yes()
+        self.assertEqual(self.co.view("rivera", "lane-1")["athlete"], "J. S.")
+
+    def test_a_child_nobody_approved(self):
+        for garbled in ([], "9", None):
+            self.a.sign_in("lane-1", {"athlete_id": 50, "name": "Kid", "public_name": "K.", "coaches": garbled}, "staff")
+            self.assertFalse(self.coach("ask")[0], garbled)
+            self.a.sign_out("lane-1", staff=True)
+
+    def test_the_athletes_phone_says_yes(self):
+        self.a.pin_sign_in("lane-1", "123456", "2580")
+        self.coach("ask")
+        sid = self.target()["coaching"]["id"]
+        lane = self.target()["lane"]
+        jo = {"athlete_id": 41, "name": "Jo Shot", "public_name": "J. S."}
+        self.assertEqual(self.a.phone_action({"lane": lane, "athlete": jo, "action": "coach_yes", "ref": sid + 1})[0], False)
+        self.assertEqual(self.a.phone_action({"lane": lane, "athlete": jo, "action": "coach_yes", "ref": sid}), (True, ""))
+        self.assertEqual(self.target()["coaching"]["state"], "active")
+        self.assertEqual(self.a.phone_action({"lane": lane, "athlete": jo, "action": "coach_end"}), (True, ""))
+        self.assertIsNone(self.target()["coaching"])
+
+    def test_the_athletes_phone_cannot_stand_in_for_the_display(self):
+        self.a.pin_sign_in("lane-1", "123456", "2580")
+        _, token = self.core.lane_displays.program("cyd-aaaaaa", "lane-1")
+        self.core.lane_displays.auth(token, fw="0.4.0")
+        self.co.ask("rivera", "lane-1")
+        ok, why = self.a.phone_action({"lane": self.target()["lane"], "athlete": {"athlete_id": 41}, "action": "coach_yes",
+                                       "ref": self.target()["coaching"]["id"]})
+        self.assertEqual((ok, "display" in why), (False, True))
+
+    def test_unlinking_ends_it(self):
+        self.coach("ask")
+        self.yes()
+        self.dt._forget(remotely=False)
+        self.assertIsNone(self.target()["coaching"])
