@@ -168,6 +168,8 @@ class Core:
         self.corrections = Corrections(self)
         self.athletes = Athletes(self)        # target sign-in (P2): deepTENS athletes signed in at lanes
         self.lane_displays = LaneDisplays(self)   # CYD shot monitors, one per target (docs/PLAN-cyd.md)
+        from .coaching import Coaching
+        self.coaching = Coaching(self)        # a coach connected to a lane (docs/PLAN-coach.md)
         self.deeptens = None                  # the link to deepTENS (fetserver/deeptens.py), set by the server when it runs
 
     # ---- target bookkeeping -------------------------------------------------
@@ -1410,6 +1412,7 @@ class Core:
             "athlete": self.athletes.on(c, did) if staff else self.athletes.public_view(self.athletes.on(c, did)),
             "signin_url": self.athletes.signin_url(did, r["lane"], now) if self.athletes.on(c, did) is None else None,
             "claim": self.athletes.claim_view(did),             # a poster's claim waiting for a shot here (public name only)
+            "coaching": self.coaching.on(c, did, now),           # a coach asking for, or connected to, this lane
         }
 
     @staticmethod
@@ -1564,7 +1567,7 @@ class Core:
     def _last_n(self, c, series_id: int) -> int:
         return c.execute("SELECT COALESCE(MAX(series_no), 0) FROM shots WHERE series_id=? AND stream='scored'", (series_id,)).fetchone()[0]
 
-    def set_sights(self, device_id: str, action, cpr=None) -> dict:
+    def set_sights(self, device_id: str, action, cpr=None, clicks=None) -> dict:
         """Range Control (the range master): sights on a practice lane's display. start: from the next shot, with clicks
         per ring (default the lane's last, else 4); show / hide: the adjustment on the display (the shooter estimates
         first); group: a new group from the next shot (after an adjustment), the adjustment hidden; end: back to the
@@ -1592,12 +1595,15 @@ class Core:
                     cur = {"series_id": ser["id"], "after": self._last_n(c, ser["id"]), "show": False}
                 else:
                     cur["show"] = action == "show"
+                    cur.pop("clicks", None)
+                    if clicks is not None:                  # the coach's own numbers instead of the computed ones
+                        cur["clicks"] = clicks
                 c.execute("UPDATE targets SET sights_json=?, sights_cpr=? WHERE device_id=?",
                           (json.dumps(cur), cpr if cpr is not None else t["sights_cpr"], device_id))
         self.hub.publish({"type": "targets", "device_id": device_id})
         return self.sights_state(self.db.conn(), device_id)
 
-    def sights_state(self, c, device_id: str, shots: bool = False) -> Optional[dict]:
+    def sights_state(self, c, device_id: str, shots: bool = False, reveal: bool = False) -> Optional[dict]:
         """The sights on a lane now, or None (off, or the lane left practice). The group is the live practice series'
         shots after the mark (a new series, e.g. New series: from its first shot). clicks only while shown."""
         t = c.execute("SELECT sights_json, sights_cpr FROM targets WHERE device_id=?", (device_id,)).fetchone()
@@ -1614,9 +1620,13 @@ class Core:
         if sug["ready"]:
             out["center_h"] = [int(round(sug["center_x_mm"] * 100)), int(round(sug["center_y_mm"] * 100))]
             out["flyers"] = sug["flyers"]
+            if reveal:                                  # the coach's page: the computed clicks before they are shown
+                out["suggested"] = {"x": self.clicks(sug["move_x_mm"], t["sights_cpr"], sug["ring_mm"]),
+                                    "y": self.clicks(sug["move_y_mm"], t["sights_cpr"], sug["ring_mm"])}
             if out["show"]:
                 out["clicks"] = {"x": self.clicks(sug["move_x_mm"], t["sights_cpr"], sug["ring_mm"]),
                                  "y": self.clicks(sug["move_y_mm"], t["sights_cpr"], sug["ring_mm"])}
+                out["clicks"].update(cur.get("clicks") or {})
         if shots:
             out["points"] = [{"n": p["n"], "x_h": int(round(p["x_mm"] * 100)), "y_h": int(round(p["y_mm"] * 100)), "miss": False,
                               "flyer": p["flyer"]} for p in sug["points"]] if sug["ready"] else self._sight_points(c, ser["id"], after)

@@ -32,6 +32,9 @@ COOKIE_PATH = "/api/v1/admin"
 MATCH_COOKIE = "fet_match"
 MATCH_COOKIE_PATH = "/api/v1/match"
 ROLES = ("director", "officer")          # Match Control: director (formats, matches, decisions) and range officer (clock)
+USER_ROLES = ROLES + ("coach",)          # password users; a coach has no part in Match Control (coaching.py)
+COACH_COOKIE = "fet_coach"
+COACH_COOKIE_PATH = "/api/v1/coach"
 USERNAME_RE = __import__("re").compile(r"^[A-Za-z0-9._-]{2,32}$")
 SCRYPT = {"n": 2 ** 14, "r": 8, "p": 1}   # ~16 MB and well under a second on a Raspberry Pi
 PBKDF2_ITER = 310_000                     # fallback where Python lacks scrypt (built without OpenSSL 1.1+)
@@ -139,7 +142,8 @@ class Admin:
                 self._locked[addr] = now + LOCK_S
                 self._fails.pop(addr, None)
 
-    def login_match(self, username, password, addr: str, users: Callable[[str], Optional[dict]]):
+    def login_match(self, username, password, addr: str, users: Callable[[str], Optional[dict]],
+                    coach: bool = False):
         """Match Control login: a Match Control user (users(name) -> {"role", "pw"} or None), or "admin" with the Range
         Control password (role admin, can do everything). Same lockout as Range Control. Returns like login()."""
         now = self.now()
@@ -149,10 +153,12 @@ class Admin:
         if not isinstance(username, str) or not isinstance(password, str):
             self._failed(addr, now)
             return "bad", None
-        if username == "admin":
+        if username == "admin" and not coach:
             rec, role = self._record(), "admin"
         else:
             u = users(username) if USERNAME_RE.match(username) else None
+            if u and (u["role"] == "coach") != coach:
+                u = None
             rec, role = (u["pw"], u["role"]) if u else (None, None)
         if rec is None or not verify_password(password, rec):
             if rec is None:
@@ -162,7 +168,8 @@ class Admin:
         with self._lock:
             self._fails.pop(addr, None)
             token = secrets.token_urlsafe(32)
-            self._sessions[self._key(token)] = {"created": now, "last": now, "pw": rec.get("hash"), "kind": "match",
+            self._sessions[self._key(token)] = {"created": now, "last": now, "pw": rec.get("hash"),
+                                                "kind": "coach" if coach else "match",
                                                 "user": username, "role": role}
             return "ok", token
 
@@ -195,6 +202,25 @@ class Admin:
                 self._sessions[self._key(token)]["last"] = now
         return {"user": user, "role": role}
 
+    def coach_session(self, token: Optional[str], users: Callable[[str], Optional[dict]]) -> Optional[str]:
+        """The coach's name for a valid coach session made with their current password, else None."""
+        if not token:
+            return None
+        now = self.now()
+        with self._lock:
+            self._expire(now)
+            s = self._sessions.get(self._key(token))
+            if s is None or s["kind"] != "coach":
+                return None
+            user, pw = s["user"], s["pw"]
+        u = users(user)
+        if not u or u["role"] != "coach" or u["pw"].get("hash") != pw:
+            return None
+        with self._lock:
+            if self._key(token) in self._sessions:
+                self._sessions[self._key(token)]["last"] = now
+        return user
+
     # Sign-in through deepTENS (P1 step 3; fetserver/deeptens.py): someone signed in there, or offline with their passcode
     # checked against the range's roster. Range Manager -> Range Control (and Match Control as director); Match Director
     # -> Match Control as director; Range Officer -> as range officer. Such a session lasts like any other, and ends when
@@ -225,7 +251,7 @@ class Admin:
     def drop_user(self, username: str) -> None:
         """End every session of a Match Control user (removed, or role changed)."""
         with self._lock:
-            for k in [k for k, s in self._sessions.items() if s["kind"] == "match" and s["user"] == username]:
+            for k in [k for k, s in self._sessions.items() if s["kind"] in ("match", "coach") and s["user"] == username]:
                 del self._sessions[k]
 
     def _expire(self, now: float) -> None:

@@ -33,7 +33,7 @@ from fetcore import matchformats as mf
 from fetcore import ranking
 from fetcore import rulebooks as rb
 from fetcore.rulebooks import interruption_time, range_interruption   # noqa: F401 (tests and callers use them from here)
-from .admin import ROLES, USERNAME_RE, MIN_PASSWORD, hash_password
+from .admin import USER_ROLES, USERNAME_RE, MIN_PASSWORD, hash_password
 
 from fetcore.matchengine import (ACTIVE, ACTIVE_SQL, CLOSE_MS, DECISIONS, LIVE, MAX_LANES, PACING,   # noqa: F401 (callers
                                  SIGHTER_DECISIONS, UNPLACED_DECISIONS, MatchError, _check, own_clock, rules_of)   # import them from here)
@@ -109,8 +109,8 @@ class Matches:
         """Add a user, or change an existing user's role and/or password (password None keeps it)."""
         if not isinstance(username, str) or not USERNAME_RE.match(username) or username == "admin":
             raise MatchError("username: 2-32 letters, digits, . _ - (not 'admin')")
-        if role not in ROLES:
-            raise MatchError("role must be director or officer")
+        if role not in USER_ROLES:
+            raise MatchError("role must be director, officer or coach")
         existing = self.user(username)
         if password is None and existing is None:
             raise MatchError("a new user needs a password")

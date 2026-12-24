@@ -1,0 +1,211 @@
+"""A coach connects to a lane only with a Yes from the lane, and keeps it only while the rules hold (coaching.py)."""
+import http.client
+import json
+import threading
+import unittest
+from pathlib import Path
+
+from fetserver.admin import Admin
+from fetserver.coaching import IDLE_MS, REQUEST_MS
+from fetserver.core import BadRequest, Core, Forbidden, NotFound
+from fetserver.db import Database
+from fetserver.server import make_server
+from tests.test_control import ALICE, BOB, CtlCase
+
+
+class Coach(CtlCase):
+    def setUp(self):
+        super().setUp()
+        self.co = self.core.coaching
+        self.core.acquire_control("a1", ALICE, "Alice")
+
+    def keep(self):                                      # the lane page renews its control as time passes
+        self.core.acquire_control("a1", ALICE, "Alice")
+
+    def connect(self, coach="rivera"):
+        self.co.ask(coach, "a1")
+        self.co.answer("a1", ALICE, self.target()["coaching"]["id"], True)
+
+    def open(self):
+        return self.target()["coaching"]
+
+    def test_nothing_before_yes(self):
+        self.assertEqual(self.co.ask("rivera", "a1"), {"state": "requested"})
+        self.assertEqual((self.open()["coach"], self.open()["state"]), ("rivera", "requested"))
+        for act in (lambda: self.co.view("rivera", "a1"), lambda: self.co.mode("rivera", "a1", "practice", True),
+                    lambda: self.co.sights("rivera", "a1", "start")):
+            with self.assertRaises(Forbidden):
+                act()
+        self.co.answer("a1", ALICE, self.open()["id"], True)
+        self.assertEqual(self.co.view("rivera", "a1")["mode"], "practice")
+
+    def test_no(self):
+        self.co.ask("rivera", "a1")
+        self.co.answer("a1", ALICE, self.open()["id"], False)
+        self.assertIsNone(self.open())
+        with self.assertRaises(Forbidden):
+            self.co.view("rivera", "a1")
+
+    def test_only_the_lane_holder_answers_and_only_that_request(self):
+        self.co.ask("rivera", "a1")
+        with self.assertRaises(Forbidden):
+            self.co.answer("a1", BOB, self.open()["id"], True)
+        with self.assertRaises(NotFound):
+            self.co.answer("a1", ALICE, self.open()["id"] + 1, True)
+
+    def test_an_empty_lane_cannot_be_asked(self):
+        self.core.release_control("a1", ALICE)
+        with self.assertRaises(Forbidden):
+            self.co.ask("rivera", "a1")
+
+    def test_one_coach_per_lane(self):
+        self.connect()
+        with self.assertRaises(Forbidden):
+            self.co.ask("kim", "a1")
+        with self.assertRaises(Forbidden):
+            self.co.view("kim", "a1")
+        self.assertFalse(self.co.end("kim", "a1"))
+        self.assertEqual(self.co.lanes("kim")[0]["state"], "busy")
+
+    def test_a_request_lapses(self):
+        self.co.ask("rivera", "a1")
+        sid = self.open()["id"]
+        self.at(REQUEST_MS - 1)
+        self.keep()
+        self.assertIsNotNone(self.open())
+        self.at(REQUEST_MS)
+        self.assertIsNone(self.open())
+        with self.assertRaises(NotFound):
+            self.co.answer("a1", ALICE, sid, True)
+
+    def test_idle_counts_from_the_last_shot_or_coach_action(self):
+        self.connect()
+        self.shoot(1_000_000)
+        self.at(1_000_000 + IDLE_MS - 1)
+        self.co.view("rivera", "a1")                     # looking is not an action
+        self.at(1_000_000 + IDLE_MS)
+        with self.assertRaises(Forbidden):
+            self.co.view("rivera", "a1")
+
+    def test_a_coach_action_keeps_it(self):
+        self.connect()
+        self.at(IDLE_MS - 1)
+        self.co.mode("rivera", "a1", "sighter")
+        self.at(2 * IDLE_MS - 2)
+        self.co.view("rivera", "a1")
+
+    def test_shooter_ends_it_and_the_sights_go_too(self):
+        self.connect()
+        self.co.sights("rivera", "a1", "start")
+        self.assertIsNotNone(self.core.sights_state(self.core.db.conn(), "a1"))
+        with self.assertRaises(Forbidden):
+            self.co.dismiss("a1", BOB)
+        self.assertTrue(self.co.dismiss("a1", ALICE))
+        self.assertIsNone(self.core.sights_state(self.core.db.conn(), "a1"))
+        with self.assertRaises(Forbidden):
+            self.co.sights("rivera", "a1", "start")
+
+    def test_the_coach_sends_their_own_clicks(self):
+        self.connect()
+        self.co.sights("rivera", "a1", "start", 4)
+        for i in range(6):
+            self.shoot(1_000 * (i + 1), "-4.00", "-4.00")
+        self.assertEqual(self.co.view("rivera", "a1")["sights"]["suggested"], {"x": 6, "y": 6})
+        self.assertNotIn("suggested", self.core.sights_state(self.core.db.conn(), "a1"))   # nothing for the display
+        computed = self.co.sights("rivera", "a1", "show")["clicks"]
+        self.assertEqual(computed, {"x": 6, "y": 6})
+        self.assertEqual(self.co.sights("rivera", "a1", "show", clicks={"x": 5, "y": 7})["clicks"], {"x": 5, "y": 7})
+        self.assertEqual(self.co.sights("rivera", "a1", "show")["clicks"], computed)
+        for bad in ({"x": 1}, {"x": 1.5, "y": 1}, {"x": True, "y": 1}, {"x": 999, "y": 0}):
+            with self.assertRaises(BadRequest):
+                self.co.sights("rivera", "a1", "show", clicks=bad)
+
+    def test_no_match_modes(self):
+        self.connect()
+        with self.assertRaises(BadRequest):
+            self.co.mode("rivera", "a1", "record")
+
+    def test_a_match_ends_it(self):
+        self.connect()
+        real = self.core.matches.lock_of
+        self.core.matches.lock_of = lambda c, d: "Club match"
+        with self.assertRaises(Forbidden):
+            self.co.view("rivera", "a1")
+        with self.assertRaises(Forbidden):
+            self.co.ask("rivera", "a1")
+        self.co.tick()
+        self.core.matches.lock_of = real
+        self.assertIsNone(self.open())                   # ended for good, not paused
+
+    def test_another_athlete_signing_in_ends_it(self):
+        self.connect()
+        with self.core.db.write() as c:
+            c.execute("INSERT INTO athlete_sessions (device_id, athlete_id, name, public_name, via, started_ms, last_ms) "
+                      "VALUES ('a1', 7, 'N', 'N', 'staff', ?, ?)", (self.clock.t, self.clock.t))
+        with self.assertRaises(Forbidden):
+            self.co.view("rivera", "a1")
+
+    def test_a_restart_ends_it(self):
+        self.connect()
+        again = Core(self.core.db, now_ms=self.clock)
+        self.assertIsNone(again.list_targets()[0]["coaching"])
+
+
+class Http(CtlCase):
+    def setUp(self):
+        super().setUp()
+        dir_ = Path(self.tmp.name)
+        self.core.matches.set_user("rivera", "coach", "coach-password")
+        self.core.matches.set_user("dee", "director", "director-password")
+        self.server = make_server(self.core, "t" * 32, "127.0.0.1", 0, admin=Admin(dir_))
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+
+    def req(self, method, path, body=None, cookie=None, header=True):
+        h = http.client.HTTPConnection("127.0.0.1", self.server.server_address[1], timeout=10)
+        self.addCleanup(h.close)
+        headers = {"Content-Type": "application/json"}
+        if header:
+            headers["X-FET-Admin"] = "1"
+        if cookie:
+            headers["Cookie"] = cookie
+        h.request(method, "/api/v1" + path, json.dumps(body) if body is not None else None, headers)
+        r = h.getresponse()
+        return r.status, json.loads(r.read() or b"{}"), (r.getheader("Set-Cookie") or "").split(";")[0]
+
+    def login(self, name, password, where="coach"):
+        return self.req("POST", f"/{where}/login", {"username": name, "password": password})
+
+    def test_each_login_is_its_own(self):
+        self.assertEqual(self.login("dee", "director-password")[0], 401)        # not a coach
+        self.assertEqual(self.login("rivera", "coach-password", "match")[0], 401)  # a coach has no Match Control
+        status, _, match = self.login("dee", "director-password", "match")
+        self.assertEqual(self.req("GET", "/coach/lanes", cookie=match.replace("fet_match", "fet_coach"))[0], 401)
+        _, _, coach = self.login("rivera", "coach-password")
+        self.assertEqual(self.req("GET", "/match/formats", cookie=coach.replace("fet_coach", "fet_match"))[0], 401)
+        self.assertEqual(self.req("GET", "/coach/lanes", cookie=coach, header=False)[0], 403)
+        self.assertEqual(self.req("GET", "/coach/lanes", cookie=coach)[0], 200)
+
+    def test_ask_answer_view_end(self):
+        _, _, ck = self.login("rivera", "coach-password")
+        self.core.acquire_control("a1", ALICE, "Alice")
+        self.assertEqual(self.req("POST", "/coach/lanes/a1/ask", {}, ck)[1], {"state": "requested"})
+        sid = self.core.list_targets()[0]["coaching"]["id"]
+        self.assertEqual(self.req("POST", "/targets/a1/coach", {"client_id": BOB, "id": sid, "accept": True})[0], 403)
+        self.assertEqual(self.req("POST", "/targets/a1/coach", {"client_id": ALICE, "id": sid, "accept": True})[0], 200)
+        self.assertEqual(self.req("GET", "/coach/lanes/a1", cookie=ck)[0], 200)
+        self.assertEqual(self.req("POST", "/targets/a1/coach/end", {"client_id": ALICE})[1], {"ended": True})
+        self.assertEqual(self.req("GET", "/coach/lanes/a1", cookie=ck)[0], 403)
+
+    def test_logging_out_ends_the_connections(self):
+        _, _, ck = self.login("rivera", "coach-password")
+        self.core.acquire_control("a1", ALICE, "Alice")
+        self.req("POST", "/coach/lanes/a1/ask", {}, ck)
+        self.req("POST", "/coach/logout", {}, ck)
+        self.assertIsNone(self.core.list_targets()[0]["coaching"])
+        self.assertEqual(self.req("GET", "/coach/lanes", cookie=ck)[0], 401)
+
+
+if __name__ == "__main__":
+    unittest.main()

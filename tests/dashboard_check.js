@@ -1500,7 +1500,7 @@ console.log('OK');
   const lane = {device_id: 'fet-<1>', name: 'Lane <3>', lane: 3, lease: {mine: true}}, other = {device_id: 'fet-2', name: 'B', lane: 4, lease: {mine: false}};
   const items = h => Array.from(h.matchAll(/<a class="item[^"]*" href="([^"]+)"[^>]*>([^<]+)/g)).map(m => m[2] + ' ' + m[1]);
   let h = drawerHtml([other], {}, {dark: false, live: 'live'});
-  assert.deepStrictEqual(items(h), ['Lanes #/', 'Results #/results', 'Match Control #/match', 'Range Control #/range', 'About #/about'], 'nobody holds a lane here: no Shooting section');
+  assert.deepStrictEqual(items(h), ['Lanes #/', 'Results #/results', 'Match Control #/match', 'Range Control #/range', 'Coaching #/coaching', 'About #/about'], 'nobody holds a lane here: no Shooting section');
   assert(!h.includes('Shooting') && h.includes('aria-current="page">Lanes') && h.includes('>Dark<') && !h.includes('rcsys'), 'Lanes current; Dark; no power');
   h = drawerHtml([other, lane], {id: 'fet-<1>'}, {dark: true, power: true});
   assert(h.includes('<h2>Shooting</h2>') && h.includes('href="#/t/fet-%3C1%3E"') && h.includes('aria-current="page">My lane<span class="mut">Lane 3</span>'),

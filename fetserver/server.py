@@ -15,7 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 from . import __version__
-from .admin import ADMIN_MAX_S, COOKIE, COOKIE_PATH, MATCH_COOKIE, MATCH_COOKIE_PATH, MIN_PASSWORD, Admin, hash_password, verify_password
+from .admin import ADMIN_MAX_S, COOKIE, COOKIE_PATH, MATCH_COOKIE, MATCH_COOKIE_PATH, MIN_PASSWORD, Admin, hash_password, verify_password, COACH_COOKIE, COACH_COOKIE_PATH
 from .corrections import OFFICER_KINDS
 from .matches import MatchError
 from .athletes import SigninError
@@ -36,7 +36,7 @@ FLASH_BACKUP_RE = re.compile(r"^/api/v1/admin/flash-backups/([0-9a-f]{12}-\d{8}-
 
 log = logging.getLogger("fetserver.http")
 MAX_BODY = 256 * 1024
-TARGET_RE = re.compile(r"^/api/v1/targets/([A-Za-z0-9_-]{1,64})/(shots|segments|series|control|control/release|mode|settings|start-record|back-to-sighters|signin|signout|claim/cancel)$")
+TARGET_RE = re.compile(r"^/api/v1/targets/([A-Za-z0-9_-]{1,64})/(shots|segments|series|control|control/release|mode|settings|start-record|back-to-sighters|signin|signout|claim/cancel|coach|coach/end)$")
 HOSTED_LANES_RE = re.compile(r"^/api/v1/match/hosted/([a-z0-9]{6,12})/lanes$")
 MATCH_ATHLETE_RE = re.compile(r"^/api/v1/match/targets/([A-Za-z0-9_-]{1,64})/athlete$")
 MATCH_RE = re.compile(r"^/api/v1/match/matches/(\d{1,9})(?:/(start|command|restart|move|lane|corrections|official|later-relay|late|shoot-off|redraw|publish)|/flags/(\d{1,12})|/unplaced/(\d{1,12}))?$")
@@ -52,6 +52,7 @@ MATCH_FORMAT_DELETE_RE = re.compile(r"^/api/v1/match/formats/([a-z0-9-]{2,41})/d
 MATCH_USER_DELETE_RE = re.compile(r"^/api/v1/admin/match-users/([A-Za-z0-9._-]{2,32})/delete$")
 SERIES_RE = re.compile(r"^/api/v1/series/(\d{1,12})(/sight)?$")
 ADMIN_TARGET_RE = re.compile(r"^/api/v1/admin/targets/([A-Za-z0-9_-]{1,64})/(mode|face|remove|ban|unban|firmware|command|target-command|target-update|lane|athlete|sights)$")
+COACH_LANE_RE = re.compile(r"^/api/v1/coach/lanes/([A-Za-z0-9_-]{1,64})(?:/(ask|end|sights|mode))?$")
 ADMIN_E32_DELETE_RE = re.compile(r"^/api/v1/admin/esp32-firmware/([0-9a-f]{64})/delete$")
 ADMIN_DISPLAY_FW_DELETE_RE = re.compile(r"^/api/v1/admin/display-firmware/([0-9a-f]{64})/delete$")
 ADMIN_FW_DELETE_RE = re.compile(r"^/api/v1/admin/firmware/([0-9a-f]{64})/delete$")
@@ -222,6 +223,61 @@ class Handler(BaseHTTPRequestHandler):
             return urlparse(origin).netloc.lower() == (self.headers.get("Host") or "").lower()
         return True
 
+    def _coach(self, path: str, method: str) -> None:
+        """A coach (coaching.py). Same cross-site guard as Range Control; its own login and cookie."""
+        admin: Admin = self.server.admin
+        core: Core = self.server.core
+        if not self._admin_request_ok():
+            if method == "POST":
+                self.rfile.read(min(int(self.headers.get("Content-Length", "0") or 0), MAX_BODY))
+            return self._send(403, {"error": "coach requests must come from the FeT Monitor page"})
+        payload = {}
+        if method == "POST":
+            payload = self._read_json()
+            if not isinstance(payload, dict):
+                raise BadRequest("body must be an object")
+        try:
+            token = SimpleCookie(self.headers.get("Cookie", ""))[COACH_COOKIE].value
+        except (CookieError, KeyError):
+            token = None
+        coach = admin.coach_session(token, core.matches.user)
+        clear = f"{COACH_COOKIE}=; Path={COACH_COOKIE_PATH}; HttpOnly; SameSite=Strict; Max-Age=0"
+        if path == "/api/v1/coach/status" and method == "GET":
+            return self._send(200, {"logged_in": coach is not None, "user": coach})
+        if path == "/api/v1/coach/login" and method == "POST":
+            status, value = admin.login_match(payload.get("username"), payload.get("password"), self.client_address[0],
+                                              core.matches.user, coach=True)
+            if status == "ok":
+                cookie = f"{COACH_COOKIE}={value}; Path={COACH_COOKIE_PATH}; HttpOnly; SameSite=Strict; Max-Age={ADMIN_MAX_S}"
+                return self._send(200, {"logged_in": True}, headers=[("Set-Cookie", cookie)])
+            if status == "locked":
+                return self._send(429, {"error": "too many wrong passwords", "retry_after": value}, headers=[("Retry-After", str(value))])
+            log.warning("Coach: failed login for %r from %s", str(payload.get("username"))[:32], self.client_address[0])
+            return self._send(401, {"error": "wrong username or password"})
+        if path == "/api/v1/coach/logout" and method == "POST":
+            if coach:
+                core.coaching.end_all_of(coach)
+            admin.logout(token)
+            return self._send(200, {"logged_in": False}, headers=[("Set-Cookie", clear)])
+        if coach is None:
+            return self._send(401, {"error": "log in as a coach"})
+        if path == "/api/v1/coach/lanes" and method == "GET":
+            return self._send(200, {"lanes": core.coaching.lanes(coach)})
+        m = COACH_LANE_RE.match(path)
+        if m:
+            did, what = m.group(1), m.group(2)
+            if what is None and method == "GET":
+                return self._send(200, core.coaching.view(coach, did))
+            if method == "POST" and what == "ask":
+                return self._send(200, core.coaching.ask(coach, did))
+            if method == "POST" and what == "end":
+                return self._send(200, {"ended": core.coaching.end(coach, did)})
+            if method == "POST" and what == "sights":
+                return self._send(200, {"sights": core.coaching.sights(coach, did, payload.get("action"), payload.get("cpr"), payload.get("clicks"))})
+            if method == "POST" and what == "mode":
+                return self._send(200, core.coaching.mode(coach, did, payload.get("mode"), payload.get("new_series")))
+        self._send(404, {"error": "not found"})
+
     def _match_token(self):
         try:
             c = SimpleCookie(self.headers.get("Cookie", ""))
@@ -270,7 +326,7 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(payload, dict):
                 raise BadRequest("body must be an object")
         if path == "/api/v1/match/status" and method == "GET":
-            return self._send(200, {"logged_in": bool(sess), **(sess or {}), "users_defined": bool(mc.users()),
+            return self._send(200, {"logged_in": bool(sess), **(sess or {}), "users_defined": any(u["role"] != "coach" for u in mc.users()),
                                     "admin_password_set": admin.password_set()})
         if path == "/api/v1/match/login" and method == "POST":
             status, value = admin.login_match(payload.get("username"), payload.get("password"), self.client_address[0], mc.user)
@@ -851,6 +907,7 @@ class Handler(BaseHTTPRequestHandler):
             except MatchError as exc:
                 return self._send(400, {"error": str(exc)})
             admin.drop_user(name)                      # a new role or password ends that user's sessions
+            core.coaching.end_all_of(name)
             log.info("Range Control from %s: Match Control user %s set (%s)", self.client_address[0], name, payload.get("role"))
             return self._send(200, {"users": core.matches.users()})
         mu = MATCH_USER_DELETE_RE.match(path)
@@ -858,6 +915,7 @@ class Handler(BaseHTTPRequestHandler):
             if not core.matches.remove_user(mu.group(1)):
                 raise NotFound("no such user")
             admin.drop_user(mu.group(1))
+            core.coaching.end_all_of(mu.group(1))
             return self._send(200, {"users": core.matches.users()})
         if path == "/api/v1/admin/updates" and method == "GET":
             return self._send(200, {"current": __version__, **self.server.updates.status()})
@@ -1047,6 +1105,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._admin(url.path, "GET")
         if url.path.startswith("/api/v1/match/"):
             return self._match(url.path, "GET")
+        if url.path.startswith("/api/v1/coach/"):
+            return self._coach(url.path, "GET")
         dm = DEVICE_FW_RE.match(url.path)
         if dm:
             return self._device_firmware(dm.group(1))
@@ -1223,6 +1283,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._admin(url.path, "POST")
         if url.path.startswith("/api/v1/match/"):
             return self._match(url.path, "POST")
+        if url.path.startswith("/api/v1/coach/"):
+            return self._coach(url.path, "POST")
         if url.path == "/api/v1/display/pair":         # a lane display asks for a code to show (no login: Range Control types it)
             payload = self._read_json()
             if not isinstance(payload, dict):
@@ -1259,6 +1321,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"ended": core.athletes.sign_out(m.group(1))})
             except SigninError as exc:
                 return self._send(400, {"error": str(exc)})
+        if m and m.group(2) in ("coach", "coach/end"):    # the lane's holder answers a coach, or ends the connection
+            payload = self._read_json()
+            if not isinstance(payload, dict):
+                raise BadRequest("body must be an object")
+            did, cid = m.group(1), payload.get("client_id")
+            if m.group(2) == "coach/end":
+                return self._send(200, {"ended": core.coaching.dismiss(did, cid)})
+            return self._send(200, core.coaching.answer(did, cid, payload.get("id"), payload.get("accept") is True))
         if m and m.group(2) in ("control", "control/release", "mode", "settings", "start-record", "back-to-sighters"):
             payload = self._read_json()
             if not isinstance(payload, dict):

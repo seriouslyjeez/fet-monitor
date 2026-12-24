@@ -83,6 +83,7 @@ def cmd_serve(args, db: Database, data_dir: Path) -> int:
             try:
                 core.hosted.tick()            # a deepTENS synchronized match starts at its own time
                 core.matches.tick()
+                core.coaching.tick()
             except Exception as exc:              # keep going; the same error is logged at most once a minute
                 if repr(exc) != last_err or time.monotonic() - last_at > 60:
                     log.exception("match clock")
@@ -207,7 +208,7 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="fetserver")
     ap.add_argument("command", nargs="?", default="serve", choices=["serve", "backup", "rescore", "check", "set-password", "match-user"])
     ap.add_argument("args", nargs="*", help="match-user: list | add NAME | passwd NAME | role NAME | remove NAME")
-    ap.add_argument("--role", choices=["director", "officer"], help="match-user: the user's role")
+    ap.add_argument("--role", choices=["director", "officer", "coach"], help="match-user: the user's role")
     ap.add_argument("--data-dir", default="./data")
     ap.add_argument("--host", default="0.0.0.0")
     ap.add_argument("--port", type=int, default=8080)

@@ -86,7 +86,7 @@ document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: tru
 return {before, open, expanded, items, focusIn, small: sm, overflow: ov, navW, closed: dr.hidden, back: document.activeElement === mb,
         expanded2: mb.getAttribute('aria-expanded')};""")
                 self.assertEqual((v["before"], v["open"], v["expanded"]), (True, True, "true"))
-                self.assertEqual(v["items"], ["Lanes", "Results", "Match Control", "Range Control", "About"])
+                self.assertEqual(v["items"], ["Lanes", "Results", "Match Control", "Range Control", "Coaching", "About"])
                 self.assertTrue(v["focusIn"], "focus moves into the menu")
                 self.assertEqual(v["small"], [])
                 self.assertFalse(v["overflow"])

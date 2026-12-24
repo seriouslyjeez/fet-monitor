@@ -579,6 +579,22 @@ MIGRATIONS = [
     ALTER TABLE lane_displays ADD COLUMN update_sha TEXT;
     ALTER TABLE lane_displays ADD COLUMN update_failed INTEGER NOT NULL DEFAULT 0;
     """,
+    """
+    -- A coach connected to a lane (docs/PLAN-coach.md). state: requested / active / ended.
+    CREATE TABLE coach_sessions (
+        id              INTEGER PRIMARY KEY AUTOINCREMENT,
+        device_id       TEXT NOT NULL,
+        coach           TEXT NOT NULL,
+        state           TEXT NOT NULL,
+        athlete_session INTEGER,
+        asked_ms        INTEGER NOT NULL,
+        answered_ms     INTEGER,
+        last_ms         INTEGER NOT NULL,
+        ended_ms        INTEGER,
+        ended_why       TEXT
+    );
+    CREATE INDEX coach_sessions_lane ON coach_sessions (device_id, state);
+    """,
 ]
 
 
