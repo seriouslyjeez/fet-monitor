@@ -481,7 +481,8 @@ seconds). `"pairing": "none"`: the token is no display's (removed, replaced, exp
      "count", "bull", "bulls", "last": {"n", "score", "inner", "miss"} | null,
      "totals": {"shots", "score", "x", "misses"},
      "match": {"match_id", "name", "competitor", "fp", "label", "state", "kind", "remaining_ms", "ends_at_ms", "next",
-               "in_record", "sighting", "position", "buttons": ["start_record", "back_to_sighters"]} | null}
+               "in_record", "sighting", "position", "buttons": ["start_record", "back_to_sighters"]} | null,
+     "coach": {"id", "name", "state": "requested" | "active"} | null}   a coach asking or connected (0.4.0+)
 
 Scores are text, as the screens write them ("10.4"; whole rings on a conventional face; "M" for a miss). `rev` does not
 change as clocks count down: count from `ends_at_ms` against `server_time_ms` (when `state` is running) and from
@@ -490,7 +491,9 @@ change as clocks count down: count from `ends_at_ms` against `server_time_ms` (w
 **Buttons.** `POST /api/v1/display/action` `{"action": …}` → the new view, or 400 `{"error"}` to show:
 `signin` (with `"number"`, `"pin"`: the lane's PIN rules, five wrong tries lock a number for 15 minutes), `signout`
 (not in a match), `claim_cancel`, `start_record` and `back_to_sighters` (only when the view's `match.buttons` has them;
-the match log names the display). Holding the target's display token stands for being at the firing point.
+the match log names the display), `coach_yes` and `coach_no` (with `"coach_id"`, the view's `coach.id`) and `coach_end`.
+On a lane with a display, only the display can say Yes to a coach; a display older than 0.4.0, or one that is off,
+means the lane cannot be asked. Holding the target's display token stands for being at the firing point.
 
 **Range Control.** `GET /api/v1/admin/lane-displays` → `{"displays": [{"id", "name", "hw_id", "device_id",
 "target_name", "lane", "online", "last_seen_ms", "fw", "ip", "created_ms"}], "waiting": <displays showing a code>}`;

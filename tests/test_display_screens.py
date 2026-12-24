@@ -71,6 +71,20 @@ for name, v in views.items():
     target.message(s, "display error: something long that does not fit at all", ui.BAD)
     check(name + " signin", target.signin_screen(s, v, qr.encode(v["signin_url"]) if v.get("signin_url") else None))
     check(name + " signin without QR", target.signin_screen(s, dict(v, signin_url=None, pin_signin=True), None))
+base = next(iter(views.values()))
+grp = {"show": True, "ready": True, "min_shots": 3, "shots": [{"n": 1, "x_h": 100, "y_h": 100, "miss": False, "flyer": False}],
+       "misses": 0, "center_h": [100, 100], "clicks": {"x": 12, "y": -14}}
+asked = dict(base, coach={"id": 1, "name": "a-very-long-coach-user-name-here", "state": "requested"})
+check("coach asks", target.coach_screen(s, asked))
+on = dict(base, coach={"id": 1, "name": "rivera", "state": "active"})
+assert target.panel_button(on) == ("END COACH", "coach_end")
+check("coached", target.target_with_button(s, on))
+a = dict(on, sights=grp)
+b = target.sights(s, a)
+assert [x[4] for x in b] == ["coach_end"], b
+check("coached sights", b)
+assert [x[:5] for x in target.sights(s, a, None, a)] == [x[:5] for x in b]     # nothing changed: the button stays
+assert target.sights(s, dict(base, sights=grp), None, a) == []                  # the coach left: it goes
 names = list(views)
 bad = []
 for a in names:                                        # every view drawn over every other: only the changes are drawn,

@@ -228,7 +228,7 @@ def paired(cfg):
 
     def default_screen(v):
         """Nobody signed in, nothing shot yet, sign-in possible, SHOOT not pressed: the sign-in screen."""
-        if (not v.get("athlete") and not v.get("claim") and not v.get("match") and v["count"] == 0
+        if (not v.get("coach") and not v.get("athlete") and not v.get("claim") and not v.get("match") and v["count"] == 0
                 and (v.get("signin_url") or v.get("pin_signin")) and not st["dismissed"]):
             return "signin"
         return "target"
@@ -263,13 +263,20 @@ def paired(cfg):
             scr = st["screen"] = default_screen(v)
         elif scr == "signin" and (v.get("athlete") or v.get("claim") or v.get("match")):
             scr = st["screen"] = "target"              # signed in (a phone, a claim) or a match began meanwhile
+        asking = (v.get("coach") or {}).get("state") == "requested"
+        if asking and scr not in ("keypad", "confirm"):
+            scr = st["screen"] = "coach"               # a coach asks: Yes or No
+        elif scr == "coach":
+            scr = st["screen"] = default_screen(v)
         if v.get("sights") and scr in ("target", "signin"):
             scr = st["screen"] = "sights"              # the range master turned sights on (user 2026-11-22)
         elif scr == "sights" and not v.get("sights"):
             scr = st["screen"] = default_screen(v)
         if scr == "sights":
-            target.sights(s, v, st["problem"], drawn_v if drawn_scr == "sights" else None, drawn_problem)
-            st["buttons"] = []
+            st["buttons"] = target.sights(s, v, st["problem"], drawn_v if drawn_scr == "sights" else None, drawn_problem)
+        elif scr == "coach":
+            if drawn_scr != "coach" or (drawn_v.get("coach") or {}).get("id") != v["coach"]["id"]:
+                st["buttons"] = target.coach_screen(s, v)
         elif scr == "signin":
             url = v.get("signin_url")
             if drawn_scr != "signin" or (drawn_v or {}).get("signin_url") != url or (drawn_v or {}).get("pin_signin") != v.get("pin_signin"):
@@ -370,6 +377,13 @@ def paired(cfg):
                 return
         elif key == "signout?":
             st["screen"] = "confirm"
+        elif key in ("coach_yes", "coach_no", "coach_end"):
+            st["screen"] = "target"
+            if key == "coach_end":
+                r = await act(key)
+            else:
+                r = await act(key, coach_id=(st["v"].get("coach") or {}).get("id"))
+            st["msg"] = ({"coach_yes": "Coach connected", "coach_no": "Coach refused", "coach_end": "Coach ended"}[key], ui.GOOD) if r is True else (r, ui.BAD)
         elif key in ("signout", "claim_cancel", "start_record", "back_to_sighters", "control_here"):
             st["screen"] = "target"
             r = await act(key)

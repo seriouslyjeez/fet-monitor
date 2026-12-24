@@ -151,6 +151,66 @@ class Coach(CtlCase):
         self.assertIsNone(again.list_targets()[0]["coaching"])
 
 
+class Display(CtlCase):
+    """A lane with a display: only the display says yes."""
+
+    def setUp(self):
+        super().setUp()
+        self.co, self.ld = self.core.coaching, self.core.lane_displays
+        _, self.token = self.ld.program("cyd-aaaaaa", "a1")
+        self.core.acquire_control("a1", ALICE, "Alice")
+
+    def seen(self, fw="0.4.0"):
+        self.ld.auth(self.token, fw=fw)
+        return self.ld.view(self.ld.auth(self.token))["coach"]
+
+    def press(self, action, **kw):
+        return self.ld.act(self.token, dict(kw, action=action))
+
+    def test_the_display_says_yes_and_ends_it(self):
+        self.seen()
+        self.co.ask("rivera", "a1")
+        c = self.seen()
+        self.assertEqual((c["name"], c["state"]), ("rivera", "requested"))
+        with self.assertRaises(Forbidden):               # not the lane's page, even with control
+            self.co.answer("a1", ALICE, c["id"], True)
+        self.assertEqual(self.press("coach_yes", coach_id=c["id"])["coach"]["state"], "active")
+        self.co.view("rivera", "a1")
+        self.assertIsNone(self.press("coach_end")["coach"])
+        with self.assertRaises(Forbidden):
+            self.co.view("rivera", "a1")
+
+    def test_no_on_the_display_and_from_the_page(self):
+        self.seen()
+        self.co.ask("rivera", "a1")
+        self.assertIsNone(self.press("coach_no", coach_id=self.seen()["id"])["coach"])
+        self.co.ask("rivera", "a1")
+        self.co.answer("a1", ALICE, self.seen()["id"], False)     # refusing from the page is always allowed
+        self.assertIsNone(self.seen())
+
+    def test_a_stale_yes(self):
+        self.seen()
+        self.co.ask("rivera", "a1")
+        with self.assertRaises(ValueError):
+            self.press("coach_yes", coach_id=self.seen()["id"] + 1)
+
+    def test_an_old_or_absent_display_cannot_be_asked(self):
+        for fw, word in ((None, "off"), ("0.3.0", "0.4.0")):
+            if fw:
+                self.seen(fw)
+            with self.assertRaisesRegex(Forbidden, word):
+                self.co.ask("rivera", "a1")
+        self.seen()
+        self.at(61_000)
+        with self.assertRaisesRegex(Forbidden, "off"):
+            self.co.ask("rivera", "a1")
+
+    def test_no_control_needed_with_a_display(self):
+        self.core.release_control("a1", ALICE)
+        self.seen()
+        self.assertEqual(self.co.ask("rivera", "a1"), {"state": "requested"})
+
+
 class Http(CtlCase):
     def setUp(self):
         super().setUp()

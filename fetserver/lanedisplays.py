@@ -45,7 +45,7 @@ MAX_WAIT_S = 30
 HW_ID_RE = re.compile(r"^[A-Za-z0-9_.-]{1,40}$")
 FW_RE = re.compile(r"^[A-Za-z0-9_.+-]{1,20}$")
 NAME_MAX = 40
-ACTIONS = ("signin", "signout", "claim_cancel", "start_record", "back_to_sighters", "control_here")
+ACTIONS = ("signin", "signout", "claim_cancel", "start_record", "back_to_sighters", "control_here", "coach_yes", "coach_no", "coach_end")
 VOLATILE = ("server_time_ms", "left_ms", "remaining_ms")       # change by themselves: not part of rev
 
 
@@ -413,6 +413,8 @@ class LaneDisplays:
             "sights": self._sights(core.sights_state(c, r["device_id"], shots=True)),
             "server_time_ms": now,
         }
+        co = t["coaching"]                               # a coach asking or connected (FeT Display 0.4.0+ shows it)
+        out["coach"] = None if co is None else {"id": co["id"], "name": co["coach"], "state": co["state"]}
         out["rev"] = hashlib.sha256(json.dumps(_stable(out), sort_keys=True).encode()).hexdigest()[:16]
         return out
 
@@ -447,6 +449,7 @@ class LaneDisplays:
         r = self.auth(token, ip=ip, rssi=rssi, panel=panel)
         did = r["device_id"]
         action = payload.get("action") if isinstance(payload, dict) else None
+        from .core import NotFound
         if action not in ACTIONS:
             raise DisplayError("action: one of " + ", ".join(ACTIONS))
         core = self.core
@@ -458,6 +461,14 @@ class LaneDisplays:
         elif action == "claim_cancel":
             if not core.athletes.cancel_claim(did):
                 raise DisplayError("no claim is waiting here")
+        elif action in ("coach_yes", "coach_no"):
+            try:
+                core.coaching.answer_at_display(did, payload.get("coach_id"), action == "coach_yes")
+            except NotFound as exc:
+                raise DisplayError(str(exc))
+        elif action == "coach_end":
+            if not core.coaching.dismiss_at_display(did):
+                raise DisplayError("no coach is connected")
         elif action == "control_here":                 # the lane display is part of the lane: control comes back to it
             a = core.athletes.on(self.db.conn(), did)
             if a is None or core.athletes.control_of(self.db.conn(), did) != "phone":

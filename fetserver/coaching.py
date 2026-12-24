@@ -1,11 +1,13 @@
-"""Coaching (docs/PLAN-coach.md, stage 1). A coach (a password user with the role "coach") asks to connect to a lane;
-whoever is at the lane says Yes or No. One coach per lane; a coach may hold several. A request lapses after a minute.
+"""Coaching (docs/PLAN-coach.md). A coach (a password user with the role "coach") asks to connect to a lane; whoever is
+at the lane says Yes or No. On a lane with a display only the display can say Yes (user 2026-12-24): a press there
+means someone is standing at the lane. Without one, whoever holds control of the lane's page answers. One coach per lane; a coach may hold several. A request lapses after a minute.
 A connection ends after 30 minutes with no shot and no coach action, when either side ends it, when the lane's signed-in
 athlete changes, when the lane enters a match, and when this server restarts. This module is the one place that decides:
 every look and every action of a coach goes through _active()."""
 from __future__ import annotations
 
 from .core import BadRequest, Forbidden, NotFound
+from .firmware import version_tuple
 
 REQUEST_MS = 60 * 1000
 IDLE_MS = 30 * 60 * 1000
@@ -13,6 +15,7 @@ OPEN = "('requested','active')"
 SIGHT_ACTIONS = ("start", "show", "hide", "group", "end")
 MODES = ("practice", "sighter")
 MAX_CLICKS = 200
+DISPLAY_FW = (0, 4, 0)                     # the first FeT Display that shows the request
 
 
 class Coaching:
@@ -73,10 +76,29 @@ class Coaching:
     def _changed(self, device_id: str) -> None:
         self.core.hub.publish({"type": "lease", "device_id": device_id})
 
+    def _display(self, c, device_id: str):
+        """The lane's paired display (its row), or None."""
+        return c.execute("SELECT * FROM lane_displays WHERE device_id=?", (device_id,)).fetchone()
+
+    def cannot_ask(self, c, device_id: str, now: int):
+        """Why nobody at this lane could say Yes now, or None."""
+        d = self._display(c, device_id)
+        if d is None:
+            held = c.execute("SELECT 1 FROM leases WHERE device_id=? AND expires_ms>?", (device_id, now)).fetchone()
+            return None if held else "nobody is at this lane to say yes: the shooter takes control of it first"
+        seen = self.core.lane_displays._row_view(d)
+        if not seen["online"]:
+            return "the lane's display is off: only it can say yes"
+        if (version_tuple(seen["fw"] or "") or (0,)) < DISPLAY_FW:
+            return "the lane's display needs FeT Display %d.%d.%d to say yes" % DISPLAY_FW
+        return None
+
     def on(self, c, device_id: str, now: int):
         """What the lane's own screens see: who is asking or connected."""
         r = self._current(c, device_id, now)
-        return None if r is None else {"id": r["id"], "coach": r["coach"], "state": r["state"]}
+        if r is None:
+            return None
+        return {"id": r["id"], "coach": r["coach"], "state": r["state"], "via": "page" if self._display(c, device_id) is None else "display"}
 
     # ------------------------------------------------------------------------------------------------ the coach
     def lanes(self, coach: str) -> list:
@@ -88,7 +110,7 @@ class Coaching:
             a = t["athlete"]
             out.append({"device_id": t["device_id"], "name": t["name"], "lane": t["lane"], "online": t["online"],
                         "athlete": a["name"] if a else None, "mode": t["mode"], "shots": t["view"]["count"],
-                        "in_match": bool(t["match"]), "attended": bool(t["lease"]["held_by"]), "state": state})
+                        "in_match": bool(t["match"]), "why_not": self.cannot_ask(c, t["device_id"], now), "state": state})
         return out
 
     def ask(self, coach: str, device_id: str) -> dict:
@@ -103,9 +125,9 @@ class Coaching:
                 if r["coach"] != coach:
                     raise Forbidden("another coach has this lane")
                 return {"state": r["state"]}
-            lease = c.execute("SELECT 1 FROM leases WHERE device_id=? AND expires_ms>?", (device_id, now)).fetchone()
-            if lease is None:
-                raise Forbidden("nobody is at this lane to say yes: the shooter takes control of it first")
+            why = self.cannot_ask(c, device_id, now)
+            if why:
+                raise Forbidden(why)
             c.execute("INSERT INTO coach_sessions (device_id, coach, state, athlete_session, asked_ms, last_ms) "
                       "VALUES (?,?,'requested',?,?,?)", (device_id, coach, self._athlete_session(c, device_id), now, now))
         self._changed(device_id)
@@ -167,26 +189,42 @@ class Coaching:
         return self.core.set_mode(device_id, "", mode, new_series=bool(new_series), admin=True)
 
     # ------------------------------------------------------------------------------------------------ the shooter
+    def _answer(self, c, device_id: str, session_id, accept: bool, now: int) -> None:
+        r = self._current(c, device_id, now)
+        if r is None or r["state"] != "requested" or r["id"] != session_id:
+            raise NotFound("that request is no longer waiting")
+        if accept:
+            c.execute("UPDATE coach_sessions SET state='active', answered_ms=?, last_ms=? WHERE id=?", (now, now, r["id"]))
+        else:
+            self._close(c, r, "declined", now)
+
     def answer(self, device_id: str, client_id: str, session_id, accept: bool) -> dict:
-        """Yes or No from whoever holds control of the lane."""
+        """Yes or No from the lane's page: whoever holds control, on a lane with no display (No: on any lane)."""
         self.core._check_client(client_id)
         self.tick()
         now = self.core.now_ms()
         with self.core.db.write() as c:
             self.core._require_lease(c, device_id, client_id, now)
-            r = self._current(c, device_id, now)
-            if r is None or r["state"] != "requested" or r["id"] != session_id:
-                raise NotFound("that request is no longer waiting")
-            if accept:
-                c.execute("UPDATE coach_sessions SET state='active', answered_ms=?, last_ms=? WHERE id=?", (now, now, r["id"]))
-            else:
-                self._close(c, r, "declined", now)
+            if accept and self._display(c, device_id) is not None:
+                raise Forbidden("say yes on the lane's display")
+            self._answer(c, device_id, session_id, accept, now)
         self._changed(device_id)
         return {"state": "active" if accept else "declined"}
 
+    def answer_at_display(self, device_id: str, session_id, accept: bool) -> None:
+        """Yes or No pressed on the lane's display (its token is checked by lanedisplays.py)."""
+        self.tick()
+        now = self.core.now_ms()
+        with self.core.db.write() as c:
+            self._answer(c, device_id, session_id, accept, now)
+        self._changed(device_id)
+
     def dismiss(self, device_id: str, client_id: str) -> bool:
-        """The shooter ends the coach's connection."""
+        """The shooter ends the coach's connection from the lane's page."""
         self.core._check_client(client_id)
         with self.core.db.write() as c:
             self.core._require_lease(c, device_id, client_id, self.core.now_ms())
+        return self._end(device_id, "shooter")
+
+    def dismiss_at_display(self, device_id: str) -> bool:
         return self._end(device_id, "shooter")

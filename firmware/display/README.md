@@ -46,6 +46,9 @@ first time:
     esptool --port /dev/cu.usbserial-XXXX erase-flash
     esptool --port /dev/cu.usbserial-XXXX --baud 460800 write-flash 0x1000 dist/display/micropython-cyd-double-1.29.0.bin
 
+**A coach (0.4.0):** when a coach asks to connect, the display shows their name with **Yes** and **No**; while they are
+connected it has an **End coach** button. On a lane with a display this is the only place to say Yes.
+
 **Updating over WiFi (0.3.0 and newer):** Range Control → Lane displays → **Update** (or **Update all**), with the new
 release on the Pi (Firmware → Check GitHub for FeT Display) and no match running. The display downloads it into its
 other app slot, checks it and restarts; a version that does not reach FeT Monitor within 5 minutes is undone. Settings,

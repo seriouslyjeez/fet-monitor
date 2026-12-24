@@ -3118,7 +3118,8 @@ function coachBanner(t) {                        // the lane: a coach asking, or
   const c = t.coaching, mine = !!(t.lease && t.lease.mine);
   if (!c) return '';
   if (c.state === 'requested') return '<section class="panel" role="alert"><h3>Accept coach connection from ' + esc(c.coach) + '?</h3>' +
-    (mine ? '<p class="mut">They see your shots here, and can change what this lane shows.</p><div class="bulk"><button class="pri" data-act="coachyes" data-id="' + c.id + '">Yes</button><button data-act="coachno" data-id="' + c.id + '">No</button></div>'
+    (c.via === 'display' ? '<p class="mut">Say yes or no on the lane\'s display.</p>' :
+     mine ? '<p class="mut">They see your shots here, and can change what this lane shows.</p><div class="bulk"><button class="pri" data-act="coachyes" data-id="' + c.id + '">Yes</button><button data-act="coachno" data-id="' + c.id + '">No</button></div>'
           : '<p class="mut">Take control of this lane to answer.</p>') + '</section>';
   return '<section class="panel"><div class="row"><span>Coach <b>' + esc(c.coach) + '</b> is connected to this lane.</span>' + (mine ? '<button data-act="coachend">End</button>' : '') + '</div></section>';
 }
@@ -3132,11 +3133,11 @@ function coachingView(cg, lane) {                // the coach's own page: choose
   const row = l => {
     const id = esc(l.device_id), b = (act, label, pri) => '<button' + (pri ? ' class="pri"' : '') + ' data-act="' + act + '" data-id="' + id + '">' + label + '</button>';
     const right = l.in_match ? '<span class="mut">In a match</span>' : l.state === 'active' ? '<a class="tlink" href="#/coaching/' + id + '">Open</a>' : l.state === 'requested' ? '<span class="mut">Waiting for Yes</span> ' + b('cgend', 'Cancel') :
-      l.state === 'busy' ? '<span class="mut">With another coach</span>' : l.attended ? b('cgask', 'Ask', true) : '<span class="mut">Nobody at the lane</span>';
+      l.state === 'busy' ? '<span class="mut">With another coach</span>' : !l.why_not ? b('cgask', 'Ask', true) : '<span class="mut">' + esc(l.why_not) + '</span>';
     return '<div class="row"><span><b>' + esc((l.lane != null ? 'Lane ' + l.lane : l.name)) + '</b> · ' + esc(l.athlete || 'no name') + '<br><span class="mut">' + (l.online ? (MODES[l.mode] || l.mode) + ' · ' + l.shots + (l.shots === 1 ? ' shot' : ' shots') : 'Not reporting') + '</span></span><span>' + right + '</span></div>';
   };
   return '<div class="mc"><div class="panel"><div class="row"><span class="title">Coaching</span><span class="mut">' + esc(cg.status.user) + ' <button data-act="cglogout">Log out</button></span></div>' +
-    (cg.lanes || []).map(row).join('') + msg + '<p class="mut">The shooter says Yes on the lane\'s page while holding control of it. A connection ends after 30 minutes with no shot and no coach action.</p></div></div>';
+    (cg.lanes || []).map(row).join('') + msg + '<p class="mut">The shooter says Yes on the lane\'s display; on a lane with none, on its page while holding control. A connection ends after 30 minutes with no shot and no coach action.</p></div></div>';
 }
 function coachingLane(cg) {
   const d = cg.view, v = d.view, g = d.sights, F = faceOf(v.face), W = wholeRings(v);

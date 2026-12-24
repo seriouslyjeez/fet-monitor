@@ -249,7 +249,7 @@ def _sights_face_key(v):
 def _sights_panel_key(v, problem):
     g = v["sights"]
     return (len(g["shots"]), g.get("misses"), g["ready"], g["min_shots"], g["show"], g.get("clicks") and (g["clicks"]["x"], g["clicks"]["y"]),
-            v["target"]["online"], problem)
+            v["target"]["online"], problem, _coached(v))
 
 
 def _click_lines(c):
@@ -277,12 +277,14 @@ def sights(s, v, problem=None, prev=None, prev_problem=None):
         kept = [p for p in g["shots"] if not p.get("flyer")]          # zoomed on the group: a flyer may be off the face
         face(s, {"face": v["face"], "shots": g["shots"]}, "auto", g.get("center_h"), half_mm({"face": v["face"], "shots": kept}, "auto"))
     if not full and _sights_panel_key(prev, prev_problem) == _sights_panel_key(v, problem):
-        return
+        return _end_coach(s, v)
     s.fill(PX, FY, PW, H - FY, ui.BG)
     forget(FY, H)
     big(s, "SIGHTS", PX, FY, 2, ui.WARN, ui.BG)
     n = len(g["shots"])
     big(s, "%d SHOT%s" % (n, "" if n == 1 else "S"), PX, FY + 22, 1, ui.DIM, ui.BG)
+    if _coached(v):
+        big(s, _coached(v)[: PW // 8], PX, FY + 32, 1, ui.WARN, ui.BG)
     y = FY + 44
     if g.get("clicks") is not None:
         lines = _click_lines(g["clicks"])
@@ -308,6 +310,17 @@ def sights(s, v, problem=None, prev=None, prev_problem=None):
             big(s, w, PX, y + 14 * i, 1, ui.FG, ui.BG)
     if problem or not v["target"]["online"]:
         big(s, (problem or "TARGET SILENT")[: PW // 8], PX, FY + 152, 1, ui.BAD, ui.BG)
+    return _end_coach(s, v, True)
+
+
+def _end_coach(s, v, draw=False):
+    """The sights screen's button while a coach is connected (drawn again with the panel)."""
+    if not _coached(v):
+        return []
+    at = (PX, H - 46, PW - 4, 44)
+    if draw:
+        return [button(s, *at, "END COACH", "coach_end")]
+    return [at + ("coach_end", "END COACH", ui.BTN)]
 
 
 # ------------------------------------------------------------------------------------------------ buttons, sign-in
@@ -344,6 +357,27 @@ def press(s, b, down):
     button(s, b[0], b[1], b[2], b[3], b[5], b[4], PRESSED if down else b[6])
 
 
+def _coached(v):
+    """The connected coach's name, or None."""
+    c = v.get("coach")
+    return c["name"] if c and c["state"] == "active" else None
+
+
+def coach_screen(s, v):
+    """A coach asks to connect: Yes or No, pressed here (user 2026-12-24)."""
+    s.fill(0, 0, W, H, ui.BG)
+    forget()
+    t = v["target"]
+    _text(s, ("LANE %s" % t["lane"]) if t.get("lane") is not None else t["name"], 8, 8, 1, ui.DIM, W - 16)
+    _text(s, "Accept coach", 8, 28, 2, ui.FG, W - 16)
+    _text(s, "connection from", 8, 48, 2, ui.FG, W - 16)
+    _text(s, v["coach"]["name"][: (W - 16) // 16] + "?", 8, 72, 2, ui.WARN, W - 16)
+    _text(s, "They see your shots and can show", 8, 100, 1, ui.DIM, W - 16)
+    _text(s, "sight clicks here.", 8, 112, 1, ui.DIM, W - 16)
+    half = (W - 24) // 2
+    return [button(s, 8, H - 96, half, 88, "YES", "coach_yes", ui.GOOD), button(s, 16 + half, H - 96, half, 88, "NO", "coach_no")]
+
+
 def panel_button(v):
     """What the panel's button does now: a match button, Not you?, sign out, sign in, the face (a kit), or nothing."""
     if v.get("kit"):
@@ -356,6 +390,8 @@ def panel_button(v):
         return ("NOT YOU?", "claim_cancel")
     if v.get("control") == "phone":                # the athlete's phone has the controls: the lane takes them back
         return ("CONTROL HERE", "control_here")
+    if _coached(v):
+        return ("END COACH", "coach_end")
     if v.get("athlete"):
         return ("SIGN OUT", "signout?") if v.get("can_sign_out") else None
     if v.get("signin_url") or v.get("pin_signin"):
