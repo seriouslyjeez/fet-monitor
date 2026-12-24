@@ -24,6 +24,12 @@ The maintainer runs every step that signs (the passphrase is typed into their ow
 When `fetcore` changed: push fet-monitor first, then point `deeptens/requirements.txt` at that commit, test, push
 deepTENS, and run its *images* workflow (that run approves the production deploy).
 
+## GitHub tokens
+
+The `gh` sign-in on the maintainer's computer is a fine-grained token that only reads (Contents, Actions). Publishing
+needs a second token with Contents: read and write, kept in 1Password: `tools/release.py --publish` asks for it and
+keeps it nowhere. Pushing goes over SSH with a key in 1Password.
+
 ## Server release (tag `v<version>`)
 
 1. Bump `__version__` in `fetserver/__init__.py`, run the tests, commit and push.

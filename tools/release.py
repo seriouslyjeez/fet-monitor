@@ -28,6 +28,7 @@ deepTENS's "Program a display" installs).
 from __future__ import annotations
 
 import argparse
+import getpass
 import hashlib
 import os
 import re
@@ -67,6 +68,16 @@ def sums_for(folder: Path, names) -> Path:
     p = folder / "SHA256SUMS"
     p.write_text("\n".join(lines) + "\n")
     return p
+
+
+def publish_env() -> dict:
+    """The token gh uploads with. The sign-in kept on this computer only reads (RELEASING.md): the one that can
+    publish is pasted from 1Password, for this one command, and kept nowhere."""
+    env = dict(os.environ)
+    token = getpass.getpass("GitHub publishing token (from 1Password; Enter: gh's own sign-in): ").strip()
+    if token:
+        env["GH_TOKEN"] = token
+    return env
 
 
 def sign(sums: Path, key: Path) -> None:
@@ -223,7 +234,7 @@ def image(a) -> int:
     cmd = ["gh", "release", "upload", tag, str(sums.with_name(sums.name + ".sig")), "--clobber"]
     print("\nChecked and signed. Upload with:\n  " + " ".join(cmd))
     if a.publish and input(f"\nUpload the image signature to {tag} now? Type yes: ").strip() == "yes":
-        subprocess.run(cmd, check=True)
+        subprocess.run(cmd, env=publish_env(), check=True)
     return 0
 
 
@@ -263,7 +274,7 @@ def main() -> int:
         if input(f"\nPublish {tag} to GitHub now? Type yes: ").strip() != "yes":
             print("Not published.")
             return 0
-        subprocess.run(cmd, check=True)
+        subprocess.run(cmd, env=publish_env(), check=True)
     return 0
 
 
