@@ -14,6 +14,9 @@ import os
 
 STATE = "/kit-data/sent"
 TYPES = ("shot", "target_shot", "target_hello", "arduino_boot")
+# The log is trimmed once it is large: the oldest lines deepTENS has answered for are deleted, never an unsent one.
+TRIM_AT = 150 * 1024
+KEEP = 80 * 1024                 # about the last 250 shots stay, so the screen is the same after a restart
 BATCH = 20                       # lines a request (bodies of a few KB: TLS and the screen share the memory)
 
 
@@ -90,6 +93,34 @@ class Forwarder:
             fh.write(json.dumps({"offset": end, "sent": self.sent, "refused": self.refused}))
         os.rename(tmp, self.state)                         # one step: a power cut leaves the old or the new
 
+    def trim(self, store, at=TRIM_AT, keep=KEEP):
+        """Delete sent lines from the log's start when it is over `at` bytes, down to about `keep`. True when it did."""
+        try:
+            size = os.stat(self.log)[6]
+        except OSError:
+            return False
+        if size <= at:
+            return False
+        limit = min(self.offset, size - keep)            # only lines deepTENS has answered for
+        cut = 0
+        new = self.log + ".new"
+        store.keep_seen()                                # first: a power cut now loses nothing
+        with open(self.log, "rb") as src:
+            while True:
+                raw = src.readline()
+                if not raw or cut + len(raw) > limit:
+                    break
+                cut += len(raw)
+            if not cut:
+                return False
+            with open(new, "wb") as dst:
+                while raw:
+                    dst.write(raw)
+                    raw = src.readline()
+        self.done(self.offset - cut)                     # before the swap: cut short, lines are sent twice, never lost
+        os.rename(new, self.log)
+        return True
+
     def waiting(self):
         """Lines not yet sent (a count, for the screen)."""
         try:
@@ -98,7 +129,7 @@ class Forwarder:
             return 0
 
 
-async def run(fw, client, online, on_code, on_state, wake, kit_token_saved):
+async def run(fw, client, online, on_code, on_state, wake, kit_token_saved, store=None):
     """Forever: when online(), pair if needed (on_code(code) shows it), then send every batch; wait for wake (an
     asyncio.Event set by new lines) or 60 s when nothing is left. on_state(text) says how it goes (for the screen).
     kit_token_saved(token or None): keep the token across restarts."""
@@ -119,6 +150,8 @@ async def run(fw, client, online, on_code, on_state, wake, kit_token_saved):
                 kit_token_saved(client.token)
                 on_code(None)
                 on_state("deepTENS: all sent")
+                if store is not None:
+                    fw.trim(store)
                 wake.clear()
                 try:
                     await asyncio.wait_for(wake.wait(), 60)

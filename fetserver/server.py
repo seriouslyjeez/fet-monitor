@@ -817,11 +817,21 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/v1/admin/lane-displays" and method == "GET":     # lane displays (CYD), lanedisplays.py
             return self._send(200, core.lane_displays.list())
         ld = ADMIN_LANE_DISPLAY_RE.match(path)
+        if path == "/api/v1/admin/lane-displays/update" and method == "POST":     # every display that can
+            try:
+                n = core.lane_displays.update()
+            except DisplayError as exc:
+                return self._send(400, {"error": str(exc)})
+            log.info("Range Control from %s: update %d lane display(s)", self.client_address[0], n)
+            return self._send(200, core.lane_displays.list())
         if (path == "/api/v1/admin/lane-displays" or ld) and method == "POST":
             try:
                 if ld and ld.group(2):
                     core.lane_displays.remove(int(ld.group(1)))
                     what = "removed"
+                elif ld and payload.get("update"):
+                    core.lane_displays.update(int(ld.group(1)))
+                    what = "update over WiFi"
                 elif ld:
                     core.lane_displays.change(int(ld.group(1)), payload.get("device_id"), payload.get("name"), payload.get("invert"))
                     what = "changed"
@@ -1051,7 +1061,23 @@ class Handler(BaseHTTPRequestHandler):
             return self._lane_display(lambda: ld.wait_view(self._bearer(), q.get("rev", [None])[0], wait,
                                                            fw=self.headers.get("X-FET-Display-FW"), ip=self.client_address[0],
                                                            rssi=self.headers.get("X-FET-Display-RSSI"),
-                                                           panel=self.headers.get("X-FET-Display-Panel"), stopping=lambda: self.server.stopping))
+                                                           panel=self.headers.get("X-FET-Display-Panel"), stopping=lambda: self.server.stopping,
+                                                           ota=self.headers.get("X-FET-Display-OTA")))
+        if url.path == "/api/v1/display/firmware":     # the update Range Control asked this display to install
+            try:
+                app = core.lane_displays.firmware(self._bearer())
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Length", str(len(app)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                for i in range(0, len(app), DEVICE_FW_CHUNK):   # in pieces, as firmware to targets: a weak link is slow
+                    self.wfile.write(app[i:i + DEVICE_FW_CHUNK])
+                return
+            except NotAssigned as exc:
+                return self._send(401, {"error": "not assigned", "pairing": exc.pairing})
+            except DisplayError as exc:
+                return self._send(404, {"error": str(exc)})
         if url.path == "/api/v1/faces":                # public: the target faces (fetcore/faces.py)
             return self._send(200, {"faces": [F.view(f) for f in F.FACES.values()], "default": F.DEFAULT_FACE})
         if url.path == "/api/v1/rulebooks":            # public: the rulebooks, their local copies and the publishers' pages
@@ -1314,6 +1340,7 @@ class FetHTTPServer(ThreadingHTTPServer):
         self.esp32_firmware = esp32_firmware if esp32_firmware is not None else Esp32FirmwareStore(None)
         self.display_firmware = display_firmware if display_firmware is not None else (
             flash.display_images if flash is not None and flash.display_images is not None else DisplayFirmwareStore(None))
+        core.lane_displays.images = self.display_firmware       # what a CYD can be updated to over WiFi
         self.target_firmware = target_firmware if target_firmware is not None else (
             flash.target_images if flash is not None and flash.target_images is not None else TargetFirmwareStore(None))
         self.flash = flash if flash is not None else FlashStation(firmware if firmware is not None else FirmwareStore(None), None)

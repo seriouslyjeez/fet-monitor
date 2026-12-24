@@ -476,6 +476,9 @@ function reviewShot(k, ps, full, move) {
 const reviewPage = v => (v.kind === 'ammo' ? 10 : v.bull_size);   // shots per review jump: a target picture, or ten shots in an ammo test
 // Ammo tests carry two names: the shooter (fixed once the test starts) and a label (ammo, lot) that can change.
 const whoText = (shooter, label) => esc(shooter || '–') + (label ? ' · <span class="lbl">' + esc(label) + '</span>' : '');
+// Targets and lane displays need -50 dBm or better (user 2026-12-24: they were reliable only with an access point or
+// extender right by the line); below that they are marked weak. 0 or nothing: not reported.
+const weakSignal = dbm => !!dbm && +dbm < -50;
 const wholeRings = v => !!(v && v.face && v.face.decimal === false);   // NRA conventional faces: whole rings and X's, no decimals
 const scoreText = (s, W) => s.miss ? 'M' : W ? String(s.ring) : dec(s.decimal);
 const mm2 = v => (v == null ? '–' : v.toFixed(2));
@@ -747,12 +750,16 @@ function laneDisplaysTab(rc) {                    // Range Control → Lane disp
       : '<p class="mut">No targets yet: a display shows one of the range\'s targets.</p>') +
     '<p class="mut">' + (L.waiting ? L.waiting + ' display' + (L.waiting === 1 ? ' is' : 's are') + ' showing a code now.' : 'No display is showing a code right now.') +
     ' A code lasts 10 minutes; a display shows a new one by itself. A target has one display: pairing another replaces it.</p></div>';
-  h += '<div class="panel"><h3>Lane displays</h3>' + (list.length ? '<ul class="dvcards">' + list.map(d => {
+  const due = list.filter(d => d.update && d.update.can && !d.update.asked);
+  h += '<div class="panel"><h3>Lane displays</h3>' + (due.length ? '<p><button class="pri" data-act="rcldupall"' + (L.match_running ? ' disabled' : '') + '>Update all to FeT Display ' + esc(L.offer) + '</button>' +
+    (L.match_running ? ' <span class="mut">After the match.</span>' : ' <span class="mut">' + due.length + ' can be updated over WiFi. Keep them powered.</span>') + '</p>' : '') +
+    (list.length ? '<ul class="dvcards">' + list.map(d => {
     const mv = (rc.ldmv || {})[d.id] || d.device_id;
     return '<li><div class="dvtop"><span class="lmain"><b>' + esc(d.name) + '</b><span class="mut">' + esc(ldTargetLabel({lane: d.lane, device_id: d.device_id}, d.target_name)) + '</span></span>' +
       '<span class="st"><span class="livedot' + (d.online ? ' on' : '') + '" aria-hidden="true"></span>' + (d.online ? 'Online' : d.last_seen_ms ? 'Last seen ' + esc(ago(new Date(d.last_seen_ms).toISOString())) + ' ago' : 'Not seen yet') + '</span></div>' +
       '<div class="fact"><span>Display</span><span class="num">' + esc(d.hw_id) + (d.fw ? ' · ' + esc(d.fw) : '') + (d.ip ? ' · ' + esc(d.ip) : '') + '</span></div>' +
-      (d.rssi ? '<div class="fact"><span>WiFi signal</span><span class="num">' + esc(d.rssi) + ' dBm' + (d.rssi < -70 ? ' <span class="bad">weak</span>' : '') + '</span></div>' : '') +
+      (d.rssi ? '<div class="fact"><span>WiFi signal</span><span class="num">' + esc(d.rssi) + ' dBm' + (weakSignal(d.rssi) ? ' <span class="bad">weak</span>' : '') + '</span></div>' : '') +
+      ldUpdateLine(d, L) +
       '<div class="fact"><span>Screen colours</span><span class="num mut">' + (d.panel ? 'panel ' + esc(d.panel) : '') + '</span></div>' +
       '<div class="zseg ldinv" role="group" aria-label="Screen colours of ' + esc(d.name) + '">' +
       [['auto', 'Automatic'], ['on', 'Inverted'], ['off', 'Not inverted']].map(([k, l]) => '<button data-act="rcldinv" data-id="' + d.id + '" data-v="' + k + '" class="' + ((d.invert || 'auto') === k ? 'sel' : '') + '"' +
@@ -763,6 +770,14 @@ function laneDisplaysTab(rc) {                    // Range Control → Lane disp
       '<button data-act="rcldname" data-id="' + d.id + '">Rename</button><button class="danger" data-act="rcldrm" data-id="' + d.id + '">Remove</button></div></li>';
   }).join('') + '</ul>' : '<p class="mut">No lane displays yet.</p>') + '</div>';
   return h;
+}
+function ldUpdateLine(d, L) {                  // FeT Display over WiFi (0.3.0+; older ones need one USB install)
+  const u = d.update || {};
+  const what = u.asked ? '<span class="mut">updating to ' + esc(L.offer || '') + (d.online ? '…' : ' when it is on') + '</span>'
+    : u.can ? '<button data-act="rcldup" data-id="' + d.id + '"' + (L.match_running ? ' disabled' : '') + '>Update to ' + esc(L.offer) + '</button>'
+    : u.usb_first && L.offer ? '<span class="mut">needs one USB install (Flash station) before it can update over WiFi</span>' : '';
+  return (u.failed ? '<p class="bad">The last update did not work: it still runs its old version. Try again, near the WiFi.</p>' : '') +
+    (what ? '<div class="fact"><span>Update</span><span>' + what + '</span></div>' : '');
 }
 // ---- TV displays: saved views (Range Control → TV displays) at http://<pi>/<code>; read only (fetserver/displays.py) ----
 const DISPLAY_RE = /^\/([A-Za-z0-9]{5})\/?$/;
@@ -1847,7 +1862,7 @@ const TARGET_SETTINGS = [               // [key, label, unit ('yesno': a Yes/No 
 const dur = ms => { const s = Math.round(ms / 1000); return s < 90 ? s + ' s' : s < 5400 ? Math.round(s / 60) + ' min' : Math.floor(s / 3600) + ' h ' + Math.round(s % 3600 / 60) + ' min'; };
 function linkLines(t) {                          // the WiFi link: signal; for ESP32 boards (0.2.2+) why it started and its drops
   const L = t.link, out = [];
-  if (t.rssi != null && t.rssi !== 0) out.push('WiFi signal <b>' + esc(t.rssi) + ' dBm</b>' + (t.rssi < -70 ? ' <span class="bad">weak</span>' : '') +
+  if (t.rssi != null && t.rssi !== 0) out.push('WiFi signal <b>' + esc(t.rssi) + ' dBm</b>' + (weakSignal(t.rssi) ? ' <span class="bad">weak</span>' : '') +
     (L && L.bssid ? ' <span class="mut">· access point ' + esc(L.bssid) + (L.ch ? ', channel ' + esc(L.ch) : '') + '</span>' : ''));
   if (L && L.reset_name) out.push('Started by ' + (L.reset_trouble ? '<b class="bad">' + esc(L.reset_name) + '</b>' : esc(L.reset_name)));
   if (L && L.drops != null) out.push(!L.drops ? 'No WiFi drops since then' : 'WiFi dropped <b>' + esc(L.drops) + '</b> time' + (L.drops === 1 ? '' : 's') + ' since then; last: ' +
@@ -1909,7 +1924,7 @@ function targetSettingsSheet(t, d, rc) {       // one target (FmTargetSheet): no
     fact('Firmware', esc(fwOf(t))) +
     (ft ? fact('Signing key', !ft.key_fp ? '<span class="bad">none on this Pi</span>' : '<span class="num">' + esc(ft.key_fp) + '</span> ' +
       (keyOk(ft) ? '<span class="ok">✓</span>' : '<span class="bad">' + (ft.hello_key_fp === 'none' ? 'the target has no key' : 'the target signs with ' + esc(ft.hello_key_fp)) + '</span>')) : '') +
-    (t.rssi ? fact('WiFi signal', esc(t.rssi) + ' dBm' + (t.rssi < -70 ? ' <span class="bad">weak</span>' : '') + (t.link && t.link.ch ? ' · channel ' + esc(t.link.ch) : '')) : '') +
+    (t.rssi ? fact('WiFi signal', esc(t.rssi) + ' dBm' + (weakSignal(t.rssi) ? ' <span class="bad">weak</span>' : '') + (t.link && t.link.ch ? ' · channel ' + esc(t.link.ch) : '')) : '') +
     fact('Shot delivery', deliveryCell(t.delivery)) +
     fact('Last report', esc(ago(t.last_seen)) + ' ago') +
     fact('Address', su ? '<a href="' + su + '" target="_blank" rel="noopener">' + esc(t.ip) + '</a>' : '–') +
@@ -2261,7 +2276,7 @@ function targetsTab(d, rc) {                     // Range Control → Targets (F
     return '<li><button class="trow' + (t.online ? '' : ' off') + '" data-act="rctopen" data-id="' + esc(t.device_id) + '"><span class="dot' + dotOn(t) + '" aria-hidden="true"></span>' +
       '<span class="tmain"><b>' + esc(laneTitle(t)) + (boardOf(t) ? ' <span class="mut">· ' + esc(boardOf(t)) + '</span>' : '') + '</b><span class="mut">' +
       (t.online ? esc(fwOf(t)) + (ft && ft.asleep ? ' · asleep' : '') + (t.lane == null ? ' · spare' : '') : 'Not reporting since ' + esc(clock(t.last_seen))) + '</span></span>' +
-      '<span class="tnums"><span>' + (t.online && t.rssi ? esc(t.rssi) + ' dBm' : '–') + '</span><span class="num' + (D && D.over_goal ? ' bad' : '') + '">' + med + '</span></span>' +
+      '<span class="tnums"><span' + (t.online && weakSignal(t.rssi) ? ' class="bad" title="weak WiFi signal"' : '') + '>' + (t.online && t.rssi ? esc(t.rssi) + ' dBm' : '–') + '</span><span class="num' + (D && D.over_goal ? ' bad' : '') + '">' + med + '</span></span>' +
       '<span class="chev" aria-hidden="true">›</span></button></li>';
   }).join('') : '<li class="mut">No targets yet. Power one on and check its WiFi setup.</li>') + '</ul>';
   h += '<details class="panel rodet"' + (rc.bulkOpen ? ' open' : '') + ' data-bulk="1"><summary><b>Several targets at once</b> <span class="mut">mode, face, sleep, restart, remove</span></summary>' +
@@ -3680,6 +3695,14 @@ async function rangeAct(el, a) {
     if (a === 'rcldinv' && d) {                  // the screen's colours: the panel's inversion (FeT Display 0.2.4+)
       if (el.dataset.v === (d.invert || 'auto')) return;
       res = await adminCall('/lane-displays/' + d.id, {invert: el.dataset.v});
+    }
+    if (a === 'rcldup' && d) {
+      if (!confirm('Update ' + d.name + ' now? It restarts when done; keep it powered.')) return;
+      res = await adminCall('/lane-displays/' + d.id, {update: true});
+    }
+    if (a === 'rcldupall') {
+      if (!confirm('Update every lane display that can be updated? Each restarts when done; keep them powered.')) return;
+      res = await adminCall('/lane-displays/update', {});
     }
     if (a === 'rcldrm' && d) {
       if (!confirm('Remove ' + d.name + '? It will show "Not assigned" and a new code; type that code here to pair it again.')) return;

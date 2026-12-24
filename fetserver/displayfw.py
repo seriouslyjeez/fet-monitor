@@ -28,6 +28,22 @@ class BadImage(ValueError):
     pass
 
 
+PARTITIONS_AT = 0x8000 - ADDRESS         # the partition table's place in the image
+APP_AT = 0x10000 - ADDRESS               # the app's (the first slot)
+SLOT_SIZE = 0x1B0000                     # an app slot (micropython/boards/CYD_DOUBLE/partitions.csv)
+
+
+def ota_app(data: bytes) -> Optional[bytes]:
+    """The app alone, for a display to install over WiFi: only from an image with two app slots (FeT Display 0.3.0+);
+    None for an older one."""
+    table = data[PARTITIONS_AT:PARTITIONS_AT + 0xC00]
+    names = {table[i + 12:i + 28].rstrip(b"\0") for i in range(0, len(table) - 31, 32) if table[i:i + 2] == b"\xaa\x50"}
+    app = data[APP_AT:]
+    if not {b"ota_0", b"ota_1"} <= names or len(app) > SLOT_SIZE or not app or app[0] != 0xE9:
+        return None
+    return app
+
+
 def inspect(data: bytes) -> dict:
     if len(data) < MIN_SIZE or data[0] != 0xE9:
         raise BadImage("not an ESP32 image to write at 0x1000 (no 0xE9 header)")

@@ -21,6 +21,7 @@ class Client:
         self.host, self.port, self.secure = host, int(port or (443 if secure else 8080)), secure
         self.hw_id, self.fw, self.token, self.rssi, self.panel = hw_id, fw, token, rssi, panel
         self.code = self.code_expires_ms = None
+        self.ota = None                      # "ready" (can update over WiFi) or "failed:<sha>" (lib/ota.py)
 
     async def _req(self, method, path, body=None, timeout=10):
         hdr = {"X-FET-Display-FW": self.fw}
@@ -31,6 +32,8 @@ class Client:
             hdr["X-FET-Display-RSSI"] = "%d" % r
         if self.panel:
             hdr["X-FET-Display-Panel"] = self.panel
+        if self.ota:
+            hdr["X-FET-Display-OTA"] = self.ota
         try:
             return await http.arequest(method, self.host, self.port, path, body, hdr, timeout, self.secure)
         except Exception as exc:                       # asyncio's TimeoutError is not an OSError on MicroPython

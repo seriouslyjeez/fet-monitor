@@ -451,11 +451,17 @@ token. Range Control types the code and chooses the target (`POST /api/v1/admin/
 waiting); asking again gives a new code and ends the old one. One display per target and one target per display: a
 new display on a target replaces the old; a display paired again leaves its old target.
 
+**Updates over WiFi** (FeT Display 0.3.0+, two app slots). The display sends `X-FET-Display-OTA: ready`, or once after
+an update that did not work, `failed:<first 12 hex of the app's SHA-256>`. When Range Control asks, and no match is
+running, the view holds `"update": {"version", "size", "sha256", "mac"}`; `mac` is HMAC-SHA256, keyed with the display's
+token, of `fet-display-update:<version>:<size>:<sha256>`. `GET /api/v1/display/firmware` (the token) gives those bytes.
+The request ends when the display reports that version, or the failure.
+
 **The view.** `GET /api/v1/display/view?rev=<rev>&wait=<s>`. Without rev it answers at once; with the rev it has, it
 answers as soon as what is drawn changes, or after `wait` seconds (at most 30) with the same view: ask again at once.
 A shot reaches the display as soon as the server has it. Optional headers `X-FET-Display-FW: <version>` and
 `X-FET-Display-RSSI: <dBm>` (FeT Display 0.2.3+, also on actions: its WiFi signal, a whole negative number; Range
-Control shows the last one, "weak" below -70 dBm) and `X-FET-Display-Panel: <6 hex>/<6 hex>` (0.2.4+: its panel's ID
+Control shows the last one, "weak" below -50 dBm) and `X-FET-Display-Panel: <6 hex>/<6 hex>` (0.2.4+: its panel's ID
 bytes, RDDID and RDID4, shown in Range Control).
 `401 {"error": "not assigned", "pairing": "pending"}`: Range Control has not typed the code yet (ask every few
 seconds). `"pairing": "none"`: the token is no display's (removed, replaced, expired, its target removed): pair again.

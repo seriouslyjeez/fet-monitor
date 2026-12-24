@@ -84,6 +84,14 @@ class Store:
             os.mkdir(d)
         except OSError:
             pass
+        self.kept = d + "/seen.json"                 # what was in lines since deleted (forward.py trim)
+        try:
+            with open(self.kept) as fh:
+                for device, boot, ranges in json.load(fh):
+                    r = self.seen[(device, boot)] = Ranges()
+                    r.r = ranges
+        except (OSError, ValueError, TypeError):
+            pass
         try:
             with open(path) as fh:
                 for line in fh:
@@ -101,6 +109,12 @@ class Store:
         if k not in self.seen:
             self.seen[k] = Ranges()
         self.seen[k].add(seq)
+
+    def keep_seen(self):
+        """Every identity seen, saved: before sent lines are deleted, so a target's repeat is still known."""
+        with open(self.kept + ".new", "w") as fh:
+            json.dump([[k[0], k[1], v.r] for k, v in self.seen.items()], fh)
+        os.rename(self.kept + ".new", self.kept)
 
     def has(self, device, boot, seq):
         k = (device, boot)

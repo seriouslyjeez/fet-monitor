@@ -181,6 +181,18 @@ def _inner(face: Face, r2: int, p: int) -> bool:
     return lim > 0 and r2 < lim * lim
 
 
+OFF_CARD_RINGS = 2      # a shot placed more than this many ring widths outside the lowest ring is a miss
+
+
+def off_card(face: Face, x_h: int, y_h: int, projectile: Optional[int] = None) -> bool:
+    """A position too far out to be a shot at this target (a pellet that grazed the face plate is heard and placed
+    inches away): the pellet-centre radius is more than OFF_CARD_RINGS ring widths beyond the lowest ring's reach.
+    Such a shot is a miss: it has no place on the face, so it is not drawn and not part of a group."""
+    x, y = x_h * TU_PER_H, y_h * TU_PER_H
+    limit = reach(face, face.lowest, projectile) + OFF_CARD_RINGS * face.ring_step
+    return x * x + y * y > limit * limit
+
+
 def higher(face: Face, x_h: int, y_h: int, projectile: Optional[int] = None) -> bool:
     """An X of higher value (NRA Smallbore 14.3 e: an X whose hole does not touch the outside edge of the X ring) or a
     center shot of higher value (14.3 g, A-17: the hole obliterates the ten ring). Only for ties; never a score."""

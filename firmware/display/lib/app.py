@@ -12,6 +12,7 @@ import network
 
 import config
 import http
+import ota
 import panel
 import portal
 import ui
@@ -43,6 +44,15 @@ FOOTER = "FeT Display %s  %s" % (VERSION, HW_ID)
 
 def tick():
     qb.tick()
+
+
+# A new version on trial (just installed over WiFi): if it has not reached FeT Monitor in 5 minutes, restart, and the
+# boot loader goes back to the version that worked.
+TRIAL = []
+_tried = (config.load() or {}).get("ota_try")
+if _tried and _tried.get("version") == VERSION:
+    TRIAL.append(machine.Timer(0))
+    TRIAL[0].init(mode=machine.Timer.ONE_SHOT, period=300_000, callback=lambda t: machine.reset())
 
 
 def setup(cfg):
@@ -118,6 +128,9 @@ def paired(cfg):
 
     cl = client.Client(cfg["server"], HW_ID, VERSION, cfg.get("token"), secure=bool(cfg.get("home")) and not cfg.get("plain_http"),
                        rssi=lambda: wifi.rssi(sta), panel=PANEL)
+    if ota.supported():
+        tried = cfg.get("ota_try")                     # an update was started before this restart
+        cl.ota = "failed:" + tried["sha256"][:12] if tried and tried["version"] != VERSION else "ready"
     boot = machine.Pin(0, machine.Pin.IN, machine.Pin.PULL_UP)
     st = {"v": None, "at": 0, "done": False, "problem": None, "dirty": True, "screen": "target", "buttons": [],
           "dismissed": False, "drawn": (None, None, None, None), "kp": None,
@@ -146,6 +159,39 @@ def paired(cfg):
         if old is None or (old.get("athlete") or {}).get("public_name") != (v.get("athlete") or {}).get("public_name"):
             st["dismissed"] = False                    # someone signed in or out: the sign-in screen may show again
 
+    def checked_in():
+        """FeT Monitor answered: this version is kept, and a started update is over."""
+        ota.confirm()
+        if TRIAL:
+            TRIAL.pop().deinit()
+        if cfg.pop("ota_try", None) is not None:
+            config.save(cfg)
+
+    async def update(info):
+        st["busy"] = st["updating"] = True             # nothing else is drawn until it is done
+        st["msg"] = None
+
+        def progress(done, size):
+            tick()
+            page.show([("UPDATING", 3, ui.WARN), ("FeT Display %s" % info.get("version"), 2, ui.FG),
+                       ("%d %%" % (done * 100 // size), 3, ui.FG), ("Keep it powered", 2, ui.DIM)], footer=FOOTER)
+
+        try:
+            progress(0, 1)
+            part = ota.next_slot()
+            await ota.download(cl.host, cl.port, cl.token, info, part, progress)
+            cfg["ota_try"] = {"version": info["version"], "sha256": info["sha256"]}
+            config.save(cfg)
+            part.set_boot()
+            machine.reset()
+        except Exception as exc:                       # the running version stays
+            import sys
+            sys.print_exception(exc)
+            cl.ota = "failed:" + str(info.get("sha256", ""))[:12]
+            st["msg"], st["dirty"], st["drawn"] = ("Update failed", ui.BAD), True, (None, None, None, None)
+        finally:
+            st["busy"] = st["updating"] = False
+
     async def net():
         rev, backoff = None, 1
         while sta.isconnected():
@@ -153,14 +199,21 @@ def paired(cfg):
                 if not cl.token:
                     st["code"] = await cl.pair()
                     st["screen"], st["dirty"] = "pairing", True
+                sent_ota = cl.ota
                 v = await cl.view(rev, client.WAIT_S if rev else 0)
                 keep(cl.token)                         # approved: the token is this display's from now on
+                checked_in()
+                if sent_ota and sent_ota.startswith("failed:"):
+                    cl.ota = "ready"                   # FeT Monitor has been told: it may offer it again
                 backoff = 1
                 if st["screen"] == "pairing":
                     st["screen"] = "target"
                 if v["rev"] != rev or st["problem"]:
                     got(v)
                     rev = v["rev"]
+                if v.get("update") and cl.ota == "ready" and not v.get("match"):
+                    await update(v["update"])
+                    rev = None                         # it failed: the target again
             except client.NotAssigned as e:
                 if e.pairing == "pending":
                     await asyncio.sleep_ms(2000)       # the code is on the screen: wait for Range Control
@@ -362,6 +415,8 @@ def paired(cfg):
 
     async def screen_once():
         tick()
+        if st.get("updating"):
+            return
         boot_button()
         if st["dirty"] and not st["busy"]:
             draw()
@@ -593,7 +648,7 @@ def kit_mode(cfg):
         if cfg.get("ssid"):                              # a WiFi with internet: forward to deepTENS
             import client
             cl = client.Client(cfg["server"], HW_ID, VERSION, cfg.get("dt_token"), secure=not cfg.get("plain_http"))
-            asyncio.create_task(forward.run(fw, cl, lambda: sta.isconnected() and clock["set"], on_code, on_state, wake, keep_token))
+            asyncio.create_task(forward.run(fw, cl, lambda: sta.isconnected() and clock["set"], on_code, on_state, wake, keep_token, store))
         await screen()
 
     asyncio.run(main())

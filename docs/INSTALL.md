@@ -10,6 +10,30 @@ also join the club WiFi, or run its own WiFi network for the targets (no router 
 
 ---
 
+## WiFi at the firing line (required)
+
+**Every target and every CYD shot monitor needs a WiFi signal of -50 dBm or better** (-30 to -50 is good; -60 is too
+weak). On most ranges that means an access point or a range extender **right next to the firing line**: a router
+elsewhere in the building is not enough. With weaker signal, targets and displays drop out and shots arrive late
+(they are kept on the target and delivered when it reconnects).
+
+- The WiFi must be **2.4 GHz with WPA2**: the targets and displays cannot use 5 GHz.
+- Range Control shows each target's and display's signal and marks it **weak** below -50 dBm. Check it from the firing
+  line, with the range as it is on a match day, and move or add the access point until none is marked.
+
+## Shot monitors (CYD) and their batteries
+
+The hardware we use and have on the range:
+
+- **Display:** ESP32 "Cheap Yellow Display", 2.8", 320x240 touch (the Aideepen 3-pack,
+  [Amazon B0HMGRRTK9](https://www.amazon.com/dp/B0HMGRRTK9)). Sellers change what they ship: FeT Display is written for
+  the ESP32-2432S028R; if black and white look swapped, change **Screen colours** in Range Control.
+- **Battery:** Miady mini power bank, 5000 mAh, with a built-in USB-C plug (12-pack,
+  [Amazon B0FXMCGFH8](https://www.amazon.com/dp/B0FXMCGFH8)). Check that its built-in plug fits your display's USB
+  socket before buying a set.
+
+---
+
 ## 1. Download the FeT Monitor image
 
 1. Open **<https://github.com/seriouslyjeez/fet-monitor/releases/latest>**. It always shows the newest FeT Monitor

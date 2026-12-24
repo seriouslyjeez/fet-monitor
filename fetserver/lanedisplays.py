@@ -20,6 +20,7 @@ target's display token stands for being at the firing point (the phone needs the
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import queue
 import random
@@ -32,7 +33,9 @@ from typing import Callable, Dict, Optional
 from fetcore import faces as F
 
 from .athletes import SigninError
+from .displayfw import ota_app
 from .displays import ALPHABET
+from .firmware import version_tuple
 from .matches import MatchError
 
 PAIR_LIFE_MS = 10 * 60 * 1000
@@ -62,6 +65,7 @@ def _hash(token: str) -> str:
 
 
 INVERT = ("auto", "on", "off")
+OTA_RE = re.compile(r"^(ready|failed:[0-9a-f]{12})$")
 PANEL_RE = re.compile(r"^[0-9a-f]{6}/[0-9a-f]{6}$")
 
 
@@ -117,7 +121,9 @@ class LaneDisplays:
         self.db = core.db
         self.lock = threading.Lock()
         self.pending: Dict[str, dict] = {}          # code -> {"hash", "hw_id", "fw", "expires_ms"}
-        self.seen: Dict[int, dict] = {}             # display id -> {"ms", "fw", "ip", "rssi", "panel"} (memory only)
+        self.seen: Dict[int, dict] = {}             # display id -> {"ms", "fw", "ip", "rssi", "panel", "ota"} (memory only)
+        self.images = None                          # the Pi's FeT Display images (DisplayFirmwareStore), set by the server
+        self._apps: Dict[str, Optional[tuple]] = {}  # image sha256 -> (app bytes, its sha256, version), or None
 
     def _pub(self):
         self.core.hub.publish({"type": "lane_display"})
@@ -231,6 +237,76 @@ class LaneDisplays:
             raise DisplayError("a display's name: up to %d characters" % NAME_MAX)
         return name.strip()
 
+    # --------------------------------------------------------------------------------- updates over WiFi
+    def _app(self, sha) -> Optional[tuple]:
+        if sha not in self._apps:
+            meta = self.images.get(sha) if self.images is not None else None
+            if meta is None:
+                return None
+            app = ota_app(self.images.path(sha).read_bytes())
+            self._apps[sha] = None if app is None else (app, hashlib.sha256(app).hexdigest(), meta["version"])
+        return self._apps[sha]
+
+    def offer(self) -> Optional[tuple]:
+        """(image sha256, version) of the newest FeT Display on this Pi that can go over WiFi, or None."""
+        best = self.images.best() if self.images is not None else None
+        return (best["sha256"], best["version"]) if best and self._app(best["sha256"]) else None
+
+    def _match_running(self) -> bool:
+        return self.db.conn().execute("SELECT 1 FROM matches WHERE state IN ('running','paused','holding','overtime')").fetchone() is not None
+
+    def can_update(self, display_id: int, offer) -> bool:
+        s = self.seen.get(display_id, {})
+        have, new = version_tuple(s.get("fw") or ""), offer and version_tuple(offer[1])
+        return bool(offer and s.get("ota") and have and new and new > have)
+
+    def update(self, display_id: Optional[int] = None) -> int:
+        """Range Control: install the newest FeT Display on this display (None: on every one that can). How many."""
+        offer = self.offer()
+        if offer is None:
+            raise DisplayError("no FeT Display on this Pi can be sent over WiFi: Firmware, Check GitHub for FeT Display")
+        if self._match_running():
+            raise DisplayError("not while a match is running")
+        if display_id is not None:
+            self.get(display_id)
+        ids = [r["id"] for r in self.db.conn().execute("SELECT id FROM lane_displays")]
+        ids = [i for i in ids if (display_id is None or i == display_id) and self.can_update(i, offer)]
+        if not ids:
+            raise DisplayError("nothing to update: it is current, off, or needs one USB install first")
+        with self.db.write() as c:
+            for i in ids:
+                c.execute("UPDATE lane_displays SET update_sha=?, update_failed=0, updated_ms=? WHERE id=?", (offer[0], self.core.now_ms(), i))
+        self._pub()
+        return len(ids)
+
+    def _offer_to(self, r, token) -> Optional[dict]:
+        """What the display is told to install: signed with its own token. Never during a match."""
+        a = self._app(r["update_sha"]) if r["update_sha"] else None
+        if a is None or self._match_running():
+            return None
+        app, sha, version = a
+        text = "fet-display-update:%s:%d:%s" % (version, len(app), sha)
+        return {"version": version, "size": len(app), "sha256": sha, "mac": hmac.new(token.encode(), text.encode(), hashlib.sha256).hexdigest()}
+
+    def firmware(self, token) -> bytes:
+        """The app a display was told to install."""
+        r = self.auth(token)
+        a = self._app(r["update_sha"]) if r["update_sha"] else None
+        if a is None or self._match_running():
+            raise DisplayError("no update for this display now")
+        return a[0]
+
+    def _note_update(self, r, fw, ota) -> None:
+        """A display says which version it runs, and whether an update failed: the request is over."""
+        if not r["update_sha"]:
+            return
+        a = self._app(r["update_sha"])
+        failed = a is not None and ota == "failed:" + a[1][:12]
+        if failed or a is None or (fw and version_tuple(fw) == version_tuple(a[2])):
+            with self.db.write() as c:
+                c.execute("UPDATE lane_displays SET update_sha=NULL, update_failed=? WHERE id=?", (int(failed), r["id"]))
+            self._pub()
+
     # ------------------------------------------------------------------------------------------- Range Control
     def get(self, display_id: int) -> dict:
         r = self.db.conn().execute("SELECT * FROM lane_displays WHERE id=?", (display_id,)).fetchone()
@@ -246,6 +322,8 @@ class LaneDisplays:
                 "target_name": (t["name"] if t and t["name"] else r["device_id"]), "lane": t["lane"] if t else None,
                 "last_seen_ms": s.get("ms"), "online": bool(s.get("ms")) and now - s["ms"] <= (MAX_WAIT_S + 30) * 1000,
                 "fw": s.get("fw"), "ip": s.get("ip"), "rssi": s.get("rssi"), "panel": s.get("panel"), "invert": r["invert"],
+                "update": {"can": self.can_update(r["id"], self.offer()), "asked": bool(r["update_sha"]), "failed": bool(r["update_failed"]),
+                           "usb_first": bool(s.get("fw")) and not s.get("ota")},
                 "created_ms": r["created_ms"]}
 
     def list(self) -> dict:
@@ -253,10 +331,12 @@ class LaneDisplays:
         with self.lock:
             waiting = sum(1 for p in self.pending.values() if p["expires_ms"] > now)
         rows = self.db.conn().execute("SELECT * FROM lane_displays ORDER BY name COLLATE NOCASE, id").fetchall()
-        return {"displays": [self._row_view(r) for r in rows], "waiting": waiting}
+        offer = self.offer()
+        return {"displays": [self._row_view(r) for r in rows], "waiting": waiting, "offer": offer and offer[1],
+                "match_running": self._match_running()}
 
     # ---------------------------------------------------------------------------------------------- the display
-    def auth(self, token, fw=None, ip=None, rssi=None, panel=None):
+    def auth(self, token, fw=None, ip=None, rssi=None, panel=None, ota=None):
         """The display's row for a token, or NotAssigned ("pending": Range Control has not typed its code yet). rssi: the
         X-FET-Display-RSSI header (dBm, FeT Display 0.2.3+), kept when a request has none."""
         if not isinstance(token, str) or not token.startswith("fetd_") or len(token) > 80:
@@ -271,7 +351,11 @@ class LaneDisplays:
         prev = self.seen.get(r["id"], {})
         self.seen[r["id"]] = {"ms": now, "fw": fw if isinstance(fw, str) and FW_RE.match(fw) else prev.get("fw"), "ip": ip,
                               "rssi": _rssi(rssi) if _rssi(rssi) is not None else prev.get("rssi"),
-                              "panel": panel if isinstance(panel, str) and PANEL_RE.match(panel) else prev.get("panel")}
+                              "panel": panel if isinstance(panel, str) and PANEL_RE.match(panel) else prev.get("panel"),
+                              "ota": ota if isinstance(ota, str) and OTA_RE.match(ota) else prev.get("ota")}
+        if fw is not None or ota is not None:
+            self._note_update(r, self.seen[r["id"]]["fw"], ota)
+            r = self.db.conn().execute("SELECT * FROM lane_displays WHERE id=?", (r["id"],)).fetchone()
         return r
 
     @staticmethod
@@ -332,14 +416,19 @@ class LaneDisplays:
         out["rev"] = hashlib.sha256(json.dumps(_stable(out), sort_keys=True).encode()).hexdigest()[:16]
         return out
 
-    def wait_view(self, token, rev=None, wait_s: float = 0, fw=None, ip=None, rssi=None, panel=None, stopping: Callable[[], bool] = lambda: False) -> dict:
+    def wait_view(self, token, rev=None, wait_s: float = 0, fw=None, ip=None, rssi=None, panel=None, stopping: Callable[[], bool] = lambda: False, ota=None) -> dict:
         """The view, as soon as its rev differs from the one given, or after wait_s seconds (at most MAX_WAIT_S)."""
         wait_s = max(0.0, min(float(wait_s or 0), MAX_WAIT_S))
         q = self.core.hub.subscribe() if wait_s and rev else None
         try:
             deadline = time.monotonic() + wait_s
             while True:
-                out = self.view(self.auth(token, fw, ip, rssi, panel))
+                r = self.auth(token, fw, ip, rssi, panel, ota)
+                out = self.view(r)
+                offered = self._offer_to(r, token)
+                if offered:
+                    out["update"] = offered
+                    out["rev"] = hashlib.sha256((out["rev"] + offered["sha256"]).encode()).hexdigest()[:16]
                 left = deadline - time.monotonic()
                 if q is None or out["rev"] != rev or left <= 0 or stopping():
                     return out

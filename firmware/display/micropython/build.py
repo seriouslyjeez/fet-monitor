@@ -58,6 +58,10 @@ def main():
     run(["make", "-C", str(mp / "mpy-cross"), "-j8"])
     board = HERE / "boards" / "CYD_DOUBLE"
     port = mp / "ports" / "esp32"
+    shutil.copy(board / "partitions.csv", port / "partitions-fet-cyd.csv")
+    sdk = port / "build-CYD_DOUBLE" / "sdkconfig"
+    if sdk.exists() and "partitions-fet-cyd.csv" not in sdk.read_text():
+        shutil.rmtree(sdk.parent)        # made before the two-slot layout: its sdkconfig would be kept
     stale = port / "build-CYD_DOUBLE" / "frozen_content.c"
     if stale.exists():
         stale.unlink()                   # made again every time: make does not see a change to the freezer itself
@@ -73,6 +77,10 @@ def main():
     run([esptool, "--chip", "esp32", "merge-bin", "-o", str(image), "--target-offset", "0x1000", "--flash-mode", "dio", "--flash-size", "4MB",
          "0x1000", str(out / "bootloader" / "bootloader.bin"), "0x8000", str(out / "partition_table" / "partition-table.bin"),
          "0x10000", str(out / "micropython.bin")])
+    size = (out / "micropython.bin").stat().st_size
+    if size > 0x1B0000:
+        sys.exit("the app is %d bytes: it does not fit a 0x1B0000 update slot (boards/CYD_DOUBLE/partitions.csv)" % size)
+    print("app", size, "bytes,", 0x1B0000 - size, "to spare in an update slot")
     shutil.copy(mp / "mpy-cross" / "build" / "mpy-cross", dist / "mpy-cross")
     version = re.search(r'^VERSION = "([0-9.]+)"', (HERE.parent / "lib" / "fetdisplay.py").read_text(), re.M).group(1)
     shutil.copy(image, dist / ("fet-display-%s.bin" % version))       # the same image under its release name

@@ -27,6 +27,9 @@ card reader, and a phone.
 5. **Sign in to Range Control** (the menu) with the password from step 3. From here you set up targets
    ([guide 2](#2-your-first-target)), firmware, TV displays, staff logins and the Pi itself.
 
+**WiFi at the firing line is a requirement:** targets and shot monitors need -50 dBm or better, usually from an access
+point or extender right by the line ([INSTALL.md](INSTALL.md#wifi-at-the-firing-line-required)).
+
 **Shut the Pi down from Range Control → This Pi** before you unplug it: pulling the power can damage the SD card.
 
 ## 2. Your first target

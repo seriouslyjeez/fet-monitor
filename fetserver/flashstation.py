@@ -558,6 +558,11 @@ class FlashStation:
             if not device_id:
                 raise FlashError("choose the target the display shows")
         wipe = probe["first_install"] if erase is None else bool(erase)
+        # 0.3.0 moved the file system (two app slots): across that line the chip must be erased, or what is left of the
+        # old one stops the new one from starting
+        two_slots = lambda v: (version_tuple(v or "") or (0, 0, 0)) >= (0, 3, 0)
+        if not probe["first_install"] and two_slots(probe.get("running")) != two_slots(img["version"]):
+            wipe = True
 
         def work(job):
             self._same_display(port, probe)

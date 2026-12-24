@@ -22,7 +22,9 @@ deeptens.com over HTTPS.
   (`lib/ili9341.py`, `Screen(invert=True)`). A board whose colours then look inverted wants `invert=False`.
 - Buttons on the back: **BOOT** cycles the zoom (Full, Bull, Auto). Do not hold BOOT while switching on: that starts
   the ESP32's flashing mode (the screen stays dark until the next power cycle). **RST** restarts it.
-- The display only joins 2.4 GHz WiFi.
+- The display only joins 2.4 GHz WiFi, and needs -50 dBm or better (an access point or extender by the firing line).
+- On the range we use the Aideepen 3-pack ([Amazon B0HMGRRTK9](https://www.amazon.com/dp/B0HMGRRTK9)) with Miady
+  5000 mAh USB-C mini power banks ([Amazon B0FXMCGFH8](https://www.amazon.com/dp/B0FXMCGFH8)).
 
 ## Putting it on a CYD
 
@@ -43,6 +45,14 @@ first time:
 
     esptool --port /dev/cu.usbserial-XXXX erase-flash
     esptool --port /dev/cu.usbserial-XXXX --baud 460800 write-flash 0x1000 dist/display/micropython-cyd-double-1.29.0.bin
+
+**Updating over WiFi (0.3.0 and newer):** Range Control → Lane displays → **Update** (or **Update all**), with the new
+release on the Pi (Firmware → Check GitHub for FeT Display) and no match running. The display downloads it into its
+other app slot, checks it and restarts; a version that does not reach FeT Monitor within 5 minutes is undone. Settings,
+calibration and a kit's shots stay. **The first install of 0.3.0 is over USB and erases the display**: it lays the
+flash out with two app slots, so its storage shrinks from 2 MB to 576 KB. Set it up again afterwards, and **send a
+kit's unsent shots to deepTENS first**. A kit now deletes sent shots once its log passes 150 KB (keeping about the last
+250); one that stays offline holds roughly 1,800 shots (an estimate, not measured).
 
 Flashing again later (without erasing) keeps the display's settings (`/config.json`), its touch calibration
 (`/touch.json`) and a kit's shots (`/kit-data`). A change to the display's code or to fetcore needs the build again.

@@ -81,6 +81,7 @@ class KitView:
                 y = None if miss else int(round(sol.y * 100))
         except ValueError:
             return
+        miss = miss or F.off_card(self.face, x, y)
         sc = F.MISS if miss else F.score(self.face, x, y)
         self.count += 1
         self.tenths += sc.tenths

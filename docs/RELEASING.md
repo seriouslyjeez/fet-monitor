@@ -16,6 +16,13 @@ checked and need no release (the built image is the same, or nothing that produc
 card image is signed. `tools/release.py` refuses, before asking for the passphrase, any version already tagged here or
 on GitHub, or already published.
 
+## Who does what, and the order with deepTENS
+
+Claude prepares everything (versions, tests, builds, notes) and pushes or publishes only after the maintainer says so.
+The maintainer runs every step that signs (the passphrase is typed into their own terminal, never into a chat).
+When `fetcore` changed: push fet-monitor first, then point `deeptens/requirements.txt` at that commit, test, push
+deepTENS, and run its *images* workflow (that run approves the production deploy).
+
 ## Server release (tag `v<version>`)
 
 1. Bump `__version__` in `fetserver/__init__.py`, run the tests, commit and push.

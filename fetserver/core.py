@@ -552,6 +552,8 @@ class Core:
         seg_id, series_id, stream, series_no = self._assign_series(c, device_id, event_ms)
         ser = c.execute("SELECT kind, projectile_h, face_id FROM series WHERE id=?", (series_id,)).fetchone() if series_id else None
         face_id = ser["face_id"] if ser is not None else c.execute("SELECT face_id FROM targets WHERE device_id=?", (device_id,)).fetchone()[0]
+        if not miss and F.off_card(F.face(face_id), ax, ay):     # far off the face: a miss; x_h, y_h keep what was heard
+            miss, ax, ay = True, None, None
         if miss:
             ring, tenths, inner = 0, 0, False       # a miss is never a centre hit
         elif ser is not None and ser["kind"] == "ammo":

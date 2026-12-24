@@ -573,6 +573,12 @@ MIGRATIONS = [
     -- "auto" (FeT Display decides from its panel), "on" or "off" (FeT Display 0.2.4+).
     ALTER TABLE lane_displays ADD COLUMN invert TEXT NOT NULL DEFAULT 'auto';
     """,
+    """
+    -- A lane display's update over WiFi, asked for in Range Control (lanedisplays.py): the image to install, and
+    -- whether the last try failed (user 2026-12-24).
+    ALTER TABLE lane_displays ADD COLUMN update_sha TEXT;
+    ALTER TABLE lane_displays ADD COLUMN update_failed INTEGER NOT NULL DEFAULT 0;
+    """,
 ]
 
 
