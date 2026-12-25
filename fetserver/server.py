@@ -52,7 +52,7 @@ MATCH_FORMAT_DELETE_RE = re.compile(r"^/api/v1/match/formats/([a-z0-9-]{2,41})/d
 MATCH_USER_DELETE_RE = re.compile(r"^/api/v1/admin/match-users/([A-Za-z0-9._-]{2,32})/delete$")
 SERIES_RE = re.compile(r"^/api/v1/series/(\d{1,12})(/sight)?$")
 ADMIN_TARGET_RE = re.compile(r"^/api/v1/admin/targets/([A-Za-z0-9_-]{1,64})/(mode|face|remove|ban|unban|firmware|command|target-command|target-update|lane|athlete|sights)$")
-COACH_LANE_RE = re.compile(r"^/api/v1/coach/lanes/([A-Za-z0-9_-]{1,64})(?:/(ask|end|sights|mode))?$")
+COACH_LANE_RE = re.compile(r"^/api/v1/coach/lanes/([A-Za-z0-9_-]{1,64})(?:/(ask|end|sights|mode|series/[0-9]{1,12}))?$")
 ADMIN_E32_DELETE_RE = re.compile(r"^/api/v1/admin/esp32-firmware/([0-9a-f]{64})/delete$")
 ADMIN_DISPLAY_FW_DELETE_RE = re.compile(r"^/api/v1/admin/display-firmware/([0-9a-f]{64})/delete$")
 ADMIN_FW_DELETE_RE = re.compile(r"^/api/v1/admin/firmware/([0-9a-f]{64})/delete$")
@@ -266,6 +266,8 @@ class Handler(BaseHTTPRequestHandler):
         m = COACH_LANE_RE.match(path)
         if m:
             did, what = m.group(1), m.group(2)
+            if what and what.startswith("series/") and method == "GET":
+                return self._send(200, core.coaching.series(coach, did, int(what[7:])))
             if what is None and method == "GET":
                 return self._send(200, core.coaching.view(coach, did))
             if method == "POST" and what == "ask":
@@ -275,7 +277,7 @@ class Handler(BaseHTTPRequestHandler):
             if method == "POST" and what == "sights":
                 return self._send(200, {"sights": core.coaching.sights(coach, did, payload.get("action"), payload.get("cpr"), payload.get("clicks"))})
             if method == "POST" and what == "mode":
-                return self._send(200, core.coaching.mode(coach, did, payload.get("mode"), payload.get("new_series")))
+                return self._send(200, core.coaching.mode(coach, did, payload.get("mode"), payload.get("new_series"), payload.get("label")))
         self._send(404, {"error": "not found"})
 
     def _match_token(self):

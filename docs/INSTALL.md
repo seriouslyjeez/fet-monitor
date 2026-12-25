@@ -23,6 +23,8 @@ elsewhere in the building is not enough. With weaker signal, targets and display
 
 ## Shot monitors (CYD) and their batteries
 
+The display is also where the shooter says yes or no to a coach ([QUICKSTART.md section 4](QUICKSTART.md#4-coaching-at-the-lanes)).
+
 The hardware we use and have on the range:
 
 - **Display:** ESP32 "Cheap Yellow Display", 2.8", 320x240 touch (the Aideepen 3-pack,

@@ -15,7 +15,8 @@ REQUEST_MS = 60 * 1000
 IDLE_MS = 30 * 60 * 1000
 OPEN = "('requested','active')"
 SIGHT_ACTIONS = ("start", "show", "hide", "group", "end")
-MODES = ("practice", "sighter")
+MODES = ("practice", "sighter", "ammo")
+HISTORY_N = 20
 DT = "dt:"                                  # a deepTENS coach: "dt:<user id>" (a local user name has no colon)
 MAX_CLICKS = 200
 DISPLAY_FW = (0, 4, 0)                     # the first FeT Display that shows the request
@@ -24,6 +25,7 @@ DISPLAY_FW = (0, 4, 0)                     # the first FeT Display that shows th
 class Coaching:
     def __init__(self, core):
         self.core = core
+        self._summaries = {}                      # series id -> (what it was made from, its summary)
         with core.db.write() as c:                      # a restart ends every connection
             c.execute("UPDATE coach_sessions SET state='ended', ended_ms=?, ended_why='restart' WHERE state IN " + OPEN,
                       (core.now_ms(),))
@@ -174,6 +176,7 @@ class Coaching:
         t = self.core.target_entry(c, r, now)
         return {"device_id": device_id, "name": t["name"], "lane": t["lane"], "online": t["online"], "mode": t["mode"],
                 "athlete": t["athlete"]["public_name"] if t["athlete"] else None, "view": t["view"],
+                "history": self.history(c, self._current(c, device_id, now)),
                 "sights": self.core.sights_state(c, device_id, shots=True, reveal=True), "sights_cpr": r["sights_cpr"]}
 
     def _touch(self, coach: str, device_id: str) -> None:
@@ -195,11 +198,58 @@ class Coaching:
             self.core.set_mode(device_id, "", "practice", admin=True)
         return self.core.set_sights(device_id, action, cpr, clicks=clicks)
 
-    def mode(self, coach: str, device_id: str, mode, new_series: bool = False) -> dict:
+    def mode(self, coach: str, device_id: str, mode, new_series: bool = False, label=None) -> dict:
         if mode not in MODES:
             raise BadRequest("mode must be one of " + ", ".join(MODES))
         self._touch(coach, device_id)
-        return self.core.set_mode(device_id, "", mode, new_series=bool(new_series), admin=True)
+        return self.core.set_mode(device_id, "", mode, new_series=bool(new_series), label=label if mode == "ammo" else None, admin=True)
+
+    # ------------------------------------------------------------------------------------------------ past series
+    def _history_rows(self, c, r) -> list:
+        """The series a connected coach may look back at (user 2026-12-24): those of the athlete signed in on the lane,
+        from any lane of this Monitor while they were signed in there; with nobody signed in, this lane's since the
+        connection began. Newest first; none without shots."""
+        if r["athlete_session"] is None:
+            return c.execute("SELECT s.* FROM series s WHERE s.device_id=? AND EXISTS (SELECT 1 FROM shots h WHERE h.series_id=s.id "
+                             "AND h.event_ms>=?) ORDER BY s.id DESC LIMIT ?", (r["device_id"], r["answered_ms"], HISTORY_N)).fetchall()
+        return c.execute("SELECT s.* FROM series s WHERE EXISTS (SELECT 1 FROM athlete_sessions a JOIN shots h ON h.series_id=s.id "
+                         "WHERE a.athlete_id=(SELECT athlete_id FROM athlete_sessions WHERE id=?) AND a.device_id=h.device_id "
+                         "AND h.event_ms>=a.started_ms AND (a.ended_ms IS NULL OR h.event_ms<=a.ended_ms)) ORDER BY s.id DESC LIMIT ?",
+                         (r["athlete_session"], HISTORY_N)).fetchall()
+
+    def _summary(self, c, ser) -> dict:
+        key = tuple(c.execute("SELECT COUNT(*), MAX(id) FROM shots WHERE series_id=?", (ser["id"],)).fetchone()) + (ser["label"], ser["ended_ms"])
+        have = self._summaries.get(ser["id"])
+        if have is None or have[0] != key:
+            v = self.core.series_view(ser["id"])
+            whole = v["face"].get("decimal") is False
+            out = {"id": ser["id"], "started_ms": ser["started_ms"], "kind": ser["kind"], "label": ser["label"], "count": v["count"],
+                   "total": None if ser["kind"] == "ammo" else v["agg"]["integer"] if whole else v["agg"]["decimal"],
+                   "size_mm": v["ammo"].get("size_mm") if ser["kind"] == "ammo" else None}
+            have = self._summaries[ser["id"]] = (key, out)
+        return have[1]
+
+    def history(self, c, r, published_only: bool = False) -> list:
+        if r is None or r["state"] != "active":
+            return []
+        out = []
+        for ser in self._history_rows(c, r):
+            if published_only and c.execute(               # deepTENS is not told of a match that is not published
+                    "SELECT 1 FROM match_lanes l JOIN matches m ON m.id=l.match_id LEFT JOIN competitions o ON o.id=m.competition_id "
+                    "WHERE l.series_id=? AND COALESCE(m.publish_deeptens,0)!=1 AND COALESCE(o.publish_deeptens,0)!=1", (ser["id"],)).fetchone():
+                continue
+            h = self._summary(c, ser)
+            if h["count"]:
+                out.append(h)
+        return out
+
+    def series(self, coach: str, device_id: str, series_id: int) -> dict:
+        """One past series of the history, as the screens show a series."""
+        c, now = self.core.db.conn(), self.core.now_ms()
+        r = self._active(c, coach, device_id, now)
+        if series_id not in [h["id"] for h in self.history(c, r)]:
+            raise Forbidden("that series is not one you may look at")
+        return self.core.series_view(series_id)
 
     # ------------------------------------------------------------------------------------------------ the shooter
     def _answer(self, c, device_id: str, session_id, accept: bool, now: int) -> None:
@@ -275,7 +325,16 @@ class Coaching:
             elif action == "sights":
                 self.sights(coach, did, a.get("sights"), a.get("cpr"), a.get("clicks"))
             elif action == "mode":
-                self.mode(coach, did, a.get("mode"), a.get("new_series") is True)
+                self.mode(coach, did, a.get("mode"), a.get("new_series") is True, a.get("label"))
+            elif action == "review":                  # a past series to send with the lane (0: none)
+                sid = a.get("series")
+                if type(sid) is not int:
+                    return False, "unknown action"
+                if sid:
+                    self.series(coach, did, sid)
+                self._touch(coach, did)
+                with self.core.db.write() as c:
+                    c.execute("UPDATE coach_sessions SET review_series=? WHERE device_id=? AND coach=? AND state='active'", (sid or None, did, coach))
             else:
                 return False, "unknown action"
         except (BadRequest, Forbidden, NotFound) as exc:
@@ -295,6 +354,17 @@ class Coaching:
             s = self.core.sights_state(c, device_id, shots=True, reveal=True)
             if s is not None:
                 out["sights"] = {k: s.get(k) for k in ("show", "cpr", "ready", "min_shots", "points", "center_h", "clicks", "suggested")}
+        if remote and r["state"] == "active":
+            out["history"] = self.history(c, r, published_only=True)
+            if r["review_series"] in [h["id"] for h in out["history"]]:
+                v = self.core.series_view(r["review_series"])
+                out["review"] = {"id": r["review_series"], "shots": [{"x": p["x_mm"], "y": p["y_mm"], "v": p["decimal"], "m": p["miss"], "n": p["n"]}
+                                                                      for p in (self.core.recent_shots(c, r["review_series"], "scored", 60))]}
+            ser = c.execute("SELECT s.* FROM series s JOIN segments g ON g.series_id=s.id WHERE g.device_id=? AND g.ended_ms IS NULL "
+                            "ORDER BY g.id DESC LIMIT 1", (device_id,)).fetchone()
+            if ser is not None and ser["kind"] == "ammo":
+                a = self.core.series_view(ser["id"])
+                out["ammo"] = dict({k: a["ammo"].get(k) for k in ("shots", "size_mm", "spread_cc_mm", "mean_radius_mm", "misses")}, label=ser["label"])
         return out
 
     def any_remote(self) -> bool:

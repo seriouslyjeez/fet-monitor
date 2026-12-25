@@ -372,8 +372,9 @@ def coach_screen(s, v):
     _text(s, "Accept coach", 8, 28, 2, ui.FG, W - 16)
     _text(s, "connection from", 8, 48, 2, ui.FG, W - 16)
     _text(s, v["coach"]["name"][: (W - 16) // 16] + "?", 8, 72, 2, ui.WARN, W - 16)
-    _text(s, "They see your shots and can show", 8, 100, 1, ui.DIM, W - 16)
-    _text(s, "sight clicks here.", 8, 112, 1, ui.DIM, W - 16)
+    _text(s, "They see your shots (past ones too,", 8, 100, 1, ui.DIM, W - 16)
+    _text(s, "if signed in) and can show sight", 8, 112, 1, ui.DIM, W - 16)
+    _text(s, "clicks here.", 8, 124, 1, ui.DIM, W - 16)
     half = (W - 24) // 2
     return [button(s, 8, H - 96, half, 88, "YES", "coach_yes", ui.GOOD), button(s, 16 + half, H - 96, half, 88, "NO", "coach_no")]
 

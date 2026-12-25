@@ -3119,7 +3119,7 @@ function coachBanner(t) {                        // the lane: a coach asking, or
   if (!c) return '';
   if (c.state === 'requested') return '<section class="panel" role="alert"><h3>Accept coach connection from ' + esc(c.coach) + '?</h3>' +
     (c.via === 'display' ? '<p class="mut">Say yes or no on the lane\'s display.</p>' :
-     mine ? '<p class="mut">They see your shots here, and can change what this lane shows.</p><div class="bulk"><button class="pri" data-act="coachyes" data-id="' + c.id + '">Yes</button><button data-act="coachno" data-id="' + c.id + '">No</button></div>'
+     mine ? '<p class="mut">They see your shots here (past ones too, if you are signed in), and can change what this lane shows.</p><div class="bulk"><button class="pri" data-act="coachyes" data-id="' + c.id + '">Yes</button><button data-act="coachno" data-id="' + c.id + '">No</button></div>'
           : '<p class="mut">Take control of this lane to answer.</p>') + '</section>';
   return '<section class="panel"><div class="row"><span>Coach <b>' + esc(c.coach) + '</b> is connected to this lane.</span>' + (mine ? '<button data-act="coachend">End</button>' : '') + '</div></section>';
 }
@@ -3143,6 +3143,7 @@ function coachingLane(cg) {
   const d = cg.view, v = d.view, g = d.sights, F = faceOf(v.face), W = wholeRings(v);
   const b = (act, label, extra, pri) => '<button' + (pri ? ' class="pri"' : '') + ' data-act="' + act + '"' + (extra || '') + '>' + label + '</button>';
   const sb = (a, label, pri) => b('cgsight', label, ' data-a="' + a + '"', pri);
+  if (cg.review) return coachingReview(cg.review.data);
   const shots = g ? g.points.map(p => ({n: p.n, miss: false, x_mm: p.x_h / 100, y_mm: p.y_h / 100})) : v.bull_shots;
   const mm = (h, lo, hi) => (Math.abs(h) / 100).toFixed(1) + ' mm ' + (h < 0 ? lo : hi);
   let sights = '';
@@ -3161,8 +3162,29 @@ function coachingLane(cg) {
     '<div class="facebox">' + faceSvg(shots, {half: shots.length ? halfFor('auto', shots, F.projectile_mm / 2, undefined, F) : fullHalf(F), face: F, color: modeColor(d.mode)}) + '</div>' +
     (g && !shots.length ? '<p class="mut">A new group: it starts with the next shot.</p>' : '') + '</div>' +
     (sights ? '<div class="panel"><h3>Sights</h3>' + sights + '</div>' : '') +
+    coachingAmmo(d, cg) + coachingHistory(d.history || []) +
     '<div class="panel"><div class="bulk">' + b('cgmode', 'Practice', ' data-mode="practice"', d.mode === 'practice') + b('cgmode', 'Sighters', ' data-mode="sighter"', d.mode === 'sighter') +
     b('cgmode', 'New series', ' data-mode="' + (d.mode === 'sighter' ? 'sighter' : 'practice') + '" data-new="1"') + b('cgend', 'End coaching', ' data-id="' + esc(d.device_id) + '"') + '</div></div>';
+}
+const mmf = v => v == null ? '–' : v.toFixed(2) + ' mm';
+function coachingAmmo(d, cg) {                   // an ammo test for this lane: start one, and its group
+  const v = d.view, a = d.mode === 'ammo' ? v.ammo : null;
+  return '<div class="panel"><h3>Ammo test</h3>' + (a ? '<p>' + esc(v.label || 'No label') + ' · ' + v.count + (v.count === 1 ? ' shot' : ' shots') + '</p><div class="tiles">' +
+    [['Group', a.size_mm], ['Spread', a.spread_cc_mm], ['Mean radius', a.mean_radius_mm]].map(([k, x]) => '<div class="tile"><span class="mut">' + k + '</span><b class="num">' + mmf(v.count ? x : null) + '</b></div>').join('') + '</div>' :
+    '<p class="mut">The first shot is the reference; the rest are measured from it.</p>') +
+    '<div class="bulk"><label class="cprl">Ammo and lot <input id="cglabel" type="text" maxlength="60"></label><button data-act="cgammo">' + (a ? 'New test' : 'Start ammo test') + '</button></div></div>';
+}
+function coachingHistory(rows) {
+  const row = h => '<div class="row"><span>' + esc(when(new Date(h.started_ms).toISOString())) + '<br><span class="mut">' + esc(h.kind === 'ammo' ? 'Ammo test' + (h.label ? ' · ' + h.label : '') : h.kind === 'match' ? 'Record' : 'Practice') +
+    ' · ' + h.count + (h.count === 1 ? ' shot' : ' shots') + '</span></span><span><b class="num">' + (h.kind === 'ammo' ? mmf(h.size_mm) : h.total) + '</b> <button data-act="cgreview" data-id="' + h.id + '">View</button></span></div>';
+  return '<div class="panel"><h3>Past series</h3>' + (rows.length ? rows.map(row).join('') : '<p class="mut">None yet.</p>') + '</div>';
+}
+function coachingReview(v) {
+  const F = faceOf(v.face), ammo = v.kind === 'ammo' && v.ammo, shots = v.bull_shots;
+  return '<div class="panel"><div class="row"><button data-act="cgback">Back to the lane</button><span class="mut">' + esc(v.started ? when(v.started) : '') + '</span></div>' +
+    '<p>' + esc(ammo ? 'Ammo test · ' + (v.label || 'no label') + ' · group ' + mmf(v.ammo.size_mm) : (v.kind === 'match' ? 'Record' : 'Practice') + ' · ' + v.count + ' shots · ' + dec(v.agg.decimal)) + '</p>' +
+    '<div class="facebox">' + faceSvg(shots, {half: shots.length ? halfFor('auto', shots, F.projectile_mm / 2, ammo ? 9 : undefined, F) : fullHalf(F), face: F}) + '</div>' +
+    (ammo || !v.groups ? '' : v.groups.map(x => '<div class="row"><span>Shots ' + x.first + '–' + x.last + '</span><b class="num">' + dec(x.decimal) + '</b></div>').join('')) + '</div>';
 }
 function aboutView(S) {                          // About (FmAbout): what FeT Monitor is, its licence, source, the rulebooks, thanks
   const books = [...new Set(((S.aboutBooks || {}).docs || []).map(d => d.publisher.replace(/ \(.*\)$/, '')))];
@@ -3225,6 +3247,7 @@ async function refresh() {
         cg.lanes = got.status === 200 ? got.data.lanes.sort(byLane) : [];
         cg.view = null;
         if (dr.lane) { const v = await coachCall('/lanes/' + dr.lane); if (v.status === 200) cg.view = v.data; else location.hash = '#/coaching'; }
+        if (cg.review && (!cg.view || cg.review.lane !== dr.lane)) cg.review = null;
       }
     }
     const t = current();
@@ -3512,6 +3535,14 @@ async function coachingAct(el, a) {
   if (a === 'cglogin') res = await coachCall('/login', {username: val('cguser') || '', password: val('cgpw') || ''});
   else if (a === 'cglogout') res = await coachCall('/logout', {});
   else if (a === 'cgask' || a === 'cgend') res = await coachCall('/lanes/' + d.id + '/' + a.slice(2), {});
+  else if (a === 'cgammo') res = await coachCall('/lanes/' + lane + '/mode', {mode: 'ammo', new_series: true, label: val('cglabel') || ''});
+  else if (a === 'cgback') { cg.review = null; return render(true); }
+  else if (a === 'cgreview') {
+    const r = await coachCall('/lanes/' + lane + '/series/' + d.id);
+    cg.msg = r.status === 200 ? '' : (r.data.error || 'error ' + r.status);
+    cg.review = r.status === 200 ? {lane: lane, data: r.data} : null;
+    return render(true);
+  }
   else if (a === 'cgmode') res = await coachCall('/lanes/' + lane + '/mode', {mode: d.mode, new_series: !!d.new});
   else if (a === 'cgsight') {
     const body = {action: d.a};

@@ -152,6 +152,52 @@ class Coach(CtlCase):
         self.assertIsNone(again.list_targets()[0]["coaching"])
 
 
+class History(CtlCase):
+    def setUp(self):
+        super().setUp()
+        self.co = self.core.coaching
+        self.core.acquire_control("a1", ALICE, "Alice")
+
+    def connect(self):
+        self.co.ask("rivera", "a1")
+        self.co.answer("a1", ALICE, self.target()["coaching"]["id"], True)
+
+    def series(self):
+        return self.co.view("rivera", "a1")["history"]
+
+    def test_with_nobody_signed_in_only_what_was_shot_since_the_connection(self):
+        self.shoot(1_000)
+        before = self.target()["series_id"]
+        self.core.set_mode("a1", "", "practice", new_series=True, admin=True)
+        self.at(2_000)
+        self.connect()
+        self.assertEqual(self.series(), [])
+        with self.assertRaises(Forbidden):
+            self.co.series("rivera", "a1", before)
+        self.shoot(3_000, "1.00", "0.00")
+        h = self.series()
+        self.assertEqual([(x["kind"], x["count"], x["size_mm"]) for x in h], [("practice", 1, None)])
+        self.assertEqual(self.co.series("rivera", "a1", h[0]["id"])["count"], 1)
+
+    def test_an_ammo_test_with_its_label_and_group(self):
+        self.connect()
+        self.co.mode("rivera", "a1", "ammo", True, "R10 lot 4421")
+        self.shoot(1_000, "0.00", "0.00")
+        self.shoot(2_000, "3.00", "0.00")
+        h = self.series()[0]
+        self.assertEqual((h["kind"], h["label"], h["total"], h["count"]), ("ammo", "R10 lot 4421", None, 2))
+        self.assertAlmostEqual(h["size_mm"], self.co.view("rivera", "a1")["view"]["ammo"]["size_mm"])
+        self.shoot(3_000, "6.00", "0.00")                 # the summary follows the new shot
+        self.assertEqual(self.series()[0]["count"], 3)
+
+    def test_nothing_before_yes(self):
+        self.shoot(1_000)
+        self.co.ask("rivera", "a1")
+        self.assertEqual(self.co.history(self.core.db.conn(), self.co._current(self.core.db.conn(), "a1", self.clock.t)), [])
+        with self.assertRaises(Forbidden):
+            self.co.series("rivera", "a1", self.target()["series_id"])
+
+
 class Display(CtlCase):
     """A lane with a display: only the display says yes."""
 
@@ -370,3 +416,37 @@ class DeepTensCoach(Case):
         self.yes()
         self.dt._forget(remotely=False)
         self.assertIsNone(self.target()["coaching"])
+
+
+class DeepTensHistory(DeepTensCoach):
+    """A signed-in athlete's past series, to a deepTENS coach."""
+
+    def test_their_series_from_any_lane_while_signed_in_and_no_one_elses(self):
+        self.shoot("lane-1")                               # nobody's
+        other = self.target()["series_id"]
+        self.clock.t += 60_000                             # later: the athlete arrives
+        self.a.pin_sign_in("lane-2", "123456", "2580")
+        self.shoot("lane-2")
+        theirs = self.target("lane-2")["series_id"]
+        self.a.sign_out("lane-2", staff=True)
+        self.a.pin_sign_in("lane-1", "123456", "2580")
+        self.core.acquire_control("lane-1", ALICE, "Alice")
+        self.coach("ask")
+        self.yes()
+        self.shoot("lane-1")
+        now = self.target()["series_id"]
+        ids = [h["id"] for h in self.lane()["history"]]
+        self.assertEqual(ids, [now, theirs])
+        self.assertNotIn(other, ids)
+        self.assertEqual(self.coach("review", series=other)[0], False)
+        self.assertEqual(self.coach("review", series=theirs), (True, ""))
+        self.assertEqual((self.lane()["review"]["id"], len(self.lane()["review"]["shots"])), (theirs, 1))
+        self.coach("review", series=0)
+        self.assertNotIn("review", self.lane())
+
+    def test_an_ammo_test_before_its_first_shot(self):
+        self.coach("ask")
+        self.yes()
+        self.assertEqual(self.coach("mode", mode="ammo", new_series=True, label="lot 1"), (True, ""))
+        lane = self.lane()
+        self.assertEqual((lane["mode"], lane["ammo"]["label"], lane["ammo"]["shots"], lane["ammo"]["size_mm"]), ("ammo", "lot 1", 0, None))

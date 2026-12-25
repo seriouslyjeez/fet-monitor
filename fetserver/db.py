@@ -601,6 +601,10 @@ MIGRATIONS = [
     ALTER TABLE coach_sessions ADD COLUMN coach_name TEXT;
     ALTER TABLE athlete_sessions ADD COLUMN coaches_json TEXT;
     """,
+    """
+    -- The past series a deepTENS coach has open (docs/PLAN-coach.md, stage 4).
+    ALTER TABLE coach_sessions ADD COLUMN review_series INTEGER;
+    """,
 ]
 
 

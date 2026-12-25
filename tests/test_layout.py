@@ -109,7 +109,7 @@ return {tabs: shown(app.querySelector('.tabs')), sel: shown(app.querySelector('.
 
     def lane(self, kind="practice", shots=8):
         from fetserver.simtarget import SimTarget
-        sim = SimTarget(self.url, "test-token", "lane-1", "Lane 1", seed=3)
+        sim = self.sim = SimTarget(self.url, "test-token", "lane-1", "Lane 1", seed=3)
         sim.heartbeat()
         self.core.acquire_control("lane-1", "layout-client-0001", "Alice")
         self.core.set_mode("lane-1", "layout-client-0001", {"practice": "practice", "match": "record", "ammo": "ammo"}[kind], shooter="Alice")
@@ -321,6 +321,40 @@ return {id, before, after, closed: !document.getElementById('overlay').classList
                                      headers={"Content-Type": "application/json", "X-FET-Admin": "1"}, method="POST")
         with urllib.request.urlopen(req, timeout=5) as r:
             return r.headers["Set-Cookie"].split(";")[0]
+
+    def test_coaching_a_lane_with_an_ammo_test_and_a_past_series(self):
+        self.lane(shots=3)
+        self.core.matches.set_user("co", "coach", "layout-pass-1")
+        req = urllib.request.Request(self.url + "/api/v1/coach/login", data=json.dumps({"username": "co", "password": "layout-pass-1"}).encode(),
+                                     headers={"Content-Type": "application/json", "X-FET-Admin": "1"}, method="POST")
+        with urllib.request.urlopen(req, timeout=5) as r:
+            cookie = r.headers["Set-Cookie"].split(";")[0]
+        self.core.coaching.ask("co", "lane-1")
+        self.core.coaching.answer("lane-1", "layout-client-0001", self.core.list_targets()[0]["coaching"]["id"], True)
+        sim = self.sim
+        sim.fire()
+        sim.fire()
+        sim.deliver()                                     # the series in progress is one the coach may look back at
+        script = r"""
+const until = async f => { for (let i = 0; i < 100; i++) { const x = f(); if (x) return x; await sleep(50); } return null; };
+const press = a => document.querySelector('[data-act="' + a + '"]').click();
+const panel = t => Array.from(document.querySelectorAll('.panel')).find(p => (p.querySelector('h3') || {}).textContent === t);
+await until(() => panel('Ammo test'));
+document.getElementById('cglabel').value = 'R10 lot 4421';
+press('cgammo');
+const ammo = await until(() => panel('Ammo test') && panel('Ammo test').textContent.includes('R10 lot 4421 ·') && panel('Ammo test').textContent);
+const history = panel('Past series').textContent, over = overflow(), tiny = small('[data-act^="cg"]');
+press('cgreview');
+const back = await until(() => document.querySelector('[data-act="cgback"]'));
+const review = back ? back.closest('.panel').textContent : null, face = back ? !!back.closest('.panel').querySelector('svg') : false;
+if (back) back.click();
+const home = await until(() => panel('Ammo test'));
+return {ammo, history, review, face, home: !!home, overflow: over || overflow(), small: tiny};"""
+        v = self.look("/#/coaching/lane-1", PHONE, "light", script, cookie=cookie)
+        self.assertIn("0 shots", v["ammo"])
+        self.assertIn("Practice · 5 shots", v["history"])
+        self.assertIn("Practice · 5 shots", v["review"])
+        self.assertEqual((v["face"], v["home"], v["overflow"], v["small"]), (True, True, False, []))
 
     def test_a_new_match_made_on_a_phone_and_a_tablet(self):
         self.range_of(5)

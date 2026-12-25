@@ -531,3 +531,8 @@ new_series?}]` and `coaching_watch` (a coach's page is open: send every lane). A
 `coach_why_not`, `coaching` `{id, coach (null: a coach of this Monitor), name, state, via}` and, for the connected
 deepTENS coach, `sights`. An athlete under 13 is sent with `coaches`: the only deepTENS user ids that may connect. A
 phone action may be `coach_yes` / `coach_no` (with `ref`, the request's id) or `coach_end`.
+
+More actions: `"mode"` also takes `"ammo"` (with `label`); `"review"` (with `series`, 0 for none) asks for one past
+series. For the connected deepTENS coach a lane also carries `history` (at most 20:
+`{id, started_ms, kind, label, count, total, size_mm}`; matches that are not published are left out), `review`
+`{id, shots}` (its last 60) and, in an ammo test, `ammo` `{label, shots, misses, size_mm, spread_cc_mm, mean_radius_mm}`.

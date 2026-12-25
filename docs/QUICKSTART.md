@@ -73,7 +73,24 @@ Shooting never waits for the internet: what is for deepTENS waits on the Pi whil
    choose your range (or create it), and enter the code.
 4. FeT Monitor says **Linked**. On deeptens.com, give your members their roles: Match Director, Range Officer, Coach.
 
-## 4. A TV display on a plain TV
+## 4. Coaching at the lanes
+
+A coach can follow a lane from their phone: see the shots, put sight clicks on the lane, switch between practice and
+sighters, start a new series or an ammo test, and look back at earlier series. It is not available during a match.
+
+1. **Add the coach.** On the Pi: **Range Control → Match Control users and coaches**, role **Coach**; the coach then
+   opens **Coaching** in FeT Monitor's menu. With deepTENS: the Range Manager gives the **Coach** role on the range's
+   page at deeptens.com; the coach then opens **Your ranges → Coach at the lanes** (needs the range's internet).
+2. The coach presses **Ask** on a lane. The shooter answers **Yes** or **No** on the lane's display. A lane without a
+   display is answered on the lane page or the signed-in athlete's phone.
+3. Either side can end it (**End coach** on the display, **End coaching** on the coach's page). It also ends after 30
+   minutes with no shot and no coach action, when the athlete changes, and when a match starts.
+
+A coach sees the signed-in athlete's past series; with nobody signed in, only the lane's series since they connected.
+An athlete **under 13** who is signed in takes only a coach their parent approved on deepTENS. A child who shoots
+without signing in cannot be recognised. A lane display needs FeT Display 0.4.0 or later.
+
+## 5. A TV display on a plain TV
 
 A TV with an HDMI socket and no browser shows a TV display through a second Raspberry Pi (Zero 2 W, 3, 4 or 5)
 running **FeT TV**. It holds nothing secret, so it can stay behind the TV; FeT Monitor stays where it is.
