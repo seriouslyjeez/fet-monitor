@@ -147,5 +147,38 @@ class LatestMark(unittest.TestCase):
                     rt.target(mock.Mock(version="1.0.0"))
 
 
+class Publishing(unittest.TestCase):
+    """With 1Password set up the fingerprint is the approval: no typed yes, and signed out again so it asks next time."""
+    def run_publish(self, op_code, ref='"op://Vault/Item/token"'):
+        ran = []
+
+        def fake(cmd, **kw):
+            ran.append((cmd, kw.get("env", {}).get("GH_TOKEN")))
+            return mock.Mock(returncode=op_code if cmd[:2] == ["op", "read"] else 0, stdout="tok\n" if op_code == 0 else "", stderr="denied")
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Path(tmp) / "ref"
+            f.write_text(ref + "\n")
+            with mock.patch.object(rt, "TOKEN_REF", f), mock.patch.object(rt.shutil, "which", lambda n: "/x/op"), mock.patch.object(rt.subprocess, "run", fake), \
+                    mock.patch("builtins.input", side_effect=AssertionError("no typed yes")), contextlib.redirect_stdout(io.StringIO()) as out:
+                try:
+                    result = rt.publish(["gh", "release", "create", "v9"], "Publish?")
+                except rt.ReleaseError as exc:
+                    result = exc
+        self.assertNotIn("tok", out.getvalue().split(), "the token is never printed")
+        return result, ran
+
+    def test_approved(self):
+        result, ran = self.run_publish(0)
+        self.assertIs(result, True)
+        self.assertEqual([c[:2] for c, _ in ran], [["op", "read"], ["op", "signout"], ["gh", "release"]])
+        self.assertEqual(ran[0][0][2], "op://Vault/Item/token", "1Password copies the address with quotes")
+        self.assertEqual(ran[2][1], "tok")
+
+    def test_refused(self):
+        result, ran = self.run_publish(1)
+        self.assertIsInstance(result, rt.ReleaseError)
+        self.assertEqual([c[:2] for c, _ in ran], [["op", "read"], ["op", "signout"]], "nothing published")
+
+
 if __name__ == "__main__":
     unittest.main()

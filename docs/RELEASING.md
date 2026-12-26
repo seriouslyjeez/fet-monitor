@@ -28,8 +28,20 @@ deepTENS, and run its *images* workflow (that run approves the production deploy
 ## GitHub tokens
 
 The `gh` sign-in on the maintainer's computer is a fine-grained token that only reads (Contents, Actions). Publishing
-needs a second token with Contents: read and write, kept in 1Password: `tools/release.py --publish` asks for it and
-keeps it nowhere. Pushing goes over SSH with a key in 1Password.
+needs a second token with Contents: read and write, kept in 1Password. Put its secret reference (`op://...`, not the
+token) in `~/.config/fet-monitor/publish-token-ref`, with the 1Password CLI installed and its app integration on.
+
+## Approval by fingerprint
+
+Signing and publishing each ask 1Password, and that approval is the maintainer's control: whoever runs
+`tools/release.py` (the maintainer or Claude), nothing is signed or published without it.
+
+* Signing: 1Password, Settings, Developer, SSH key approval frequency: *Ask for approval: Every time*.
+* Publishing: `tools/release.py` signs out of the 1Password CLI right after reading the token. 1Password otherwise
+  remembers an approval for that terminal (10 minutes without use). Approve only a publish you expect: while approved,
+  the CLI can read anything in your vaults.
+
+Without the reference file, `--publish` asks you to type yes and paste the token.
 
 ## Server release (tag `v<version>`)
 

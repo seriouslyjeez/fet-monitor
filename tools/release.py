@@ -44,6 +44,7 @@ from fetserver.releases import SIGN_NAMESPACE, SIGNERS, ReleaseError, check_arch
 
 KEY = Path.home() / ".ssh" / "fet-monitor-release.pub"    # the public half: the private key stays in 1Password
 AGENT = Path.home() / "Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock"   # 1Password's SSH agent
+TOKEN_REF = Path.home() / ".config/fet-monitor/publish-token-ref"    # op://... : where 1Password keeps the publishing token
 
 
 def published(tag: str) -> str:
@@ -70,14 +71,37 @@ def sums_for(folder: Path, names) -> Path:
     return p
 
 
-def publish_env() -> dict:
-    """The token gh uploads with. The sign-in kept on this computer only reads (RELEASING.md): the one that can
-    publish is pasted from 1Password, for this one command, and kept nowhere."""
+def token_from_1password() -> str:
+    """The publishing token through 1Password's CLI, or "" when that is not set up (TOKEN_REF holds an op:// address,
+    not the token). 1Password asks for a fingerprint: that is the maintainer's approval to publish. Signed out again at
+    once, so that the next publish asks again. The token is never printed or kept."""
+    ref = TOKEN_REF.read_text().strip().strip('"') if TOKEN_REF.is_file() else ""
+    if not ref or not shutil.which("op"):
+        return ""
+    try:
+        r = subprocess.run(["op", "read", ref], capture_output=True, text=True, timeout=180)
+    finally:
+        subprocess.run(["op", "signout"], capture_output=True, timeout=60)
+    if r.returncode or not r.stdout.strip():
+        raise ReleaseError("1Password did not give the publishing token (not approved?): nothing published. " + r.stderr.strip()[:200])
+    return r.stdout.strip()
+
+
+def publish(cmd: list, question: str) -> bool:
+    """Run a gh command that publishes, once the maintainer approves it: by fingerprint when the token comes from
+    1Password, else by typing yes and pasting the token. The gh sign-in kept on this computer only reads."""
+    if TOKEN_REF.is_file() and shutil.which("op"):
+        print("\n" + question + " Approve it in 1Password (cancel to stop).", flush=True)
+    token = token_from_1password()
+    if not token:
+        if input(question + " Type yes: ").strip() != "yes":
+            return False
+        token = getpass.getpass("GitHub publishing token (from 1Password; Enter: gh's own sign-in): ").strip()
     env = dict(os.environ)
-    token = getpass.getpass("GitHub publishing token (from 1Password; Enter: gh's own sign-in): ").strip()
     if token:
         env["GH_TOKEN"] = token
-    return env
+    subprocess.run(cmd, env=env, check=True)
+    return True
 
 
 def sign(sums: Path, key: Path) -> None:
@@ -233,8 +257,8 @@ def image(a) -> int:
     sign(sums, Path(a.key))
     cmd = ["gh", "release", "upload", tag, str(sums.with_name(sums.name + ".sig")), "--clobber"]
     print("\nChecked and signed. Upload with:\n  " + " ".join(cmd))
-    if a.publish and input(f"\nUpload the image signature to {tag} now? Type yes: ").strip() == "yes":
-        subprocess.run(cmd, env=publish_env(), check=True)
+    if a.publish:
+        publish(cmd, f"Upload the image signature to {tag}?")
     return 0
 
 
@@ -271,10 +295,12 @@ def main() -> int:
     print("\nReady in", folder)
     print("Publish with:\n  " + " ".join(f'"{c}"' if " " in c else c for c in cmd))
     if a.publish:
-        if input(f"\nPublish {tag} to GitHub now? Type yes: ").strip() != "yes":
-            print("Not published.")
-            return 0
-        subprocess.run(cmd, env=publish_env(), check=True)
+        try:
+            if not publish(cmd, f"Publish {tag} to GitHub?"):
+                print("Not published.")
+        except (ReleaseError, subprocess.CalledProcessError) as exc:
+            print(f"not published: {exc}", file=sys.stderr)
+            return 1
     return 0
 
 
