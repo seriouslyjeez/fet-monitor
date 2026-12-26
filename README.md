@@ -301,7 +301,7 @@ backup from /var/backups/fet-monitor in that case.
 | POST /admin/targets/<id>/mode\|remove\|ban\|unban\|firmware\|command | Range Control | `command`: `{type: reboot\|wifi_portal\|serial, line}` (serial lines allowlisted). `firmware`: `{sha256}` or `{sha256: "best"}` queues an update (refused with the reason if the target cannot take it). `mode`: `{mode, new_series, session, label}` without the control claim. Every /admin call needs the header `X-FET-Admin: 1` and, if the browser sends one, an Origin naming this server |
 | GET /admin/updates; POST /admin/updates/check, /admin/updates/install | Range Control | Update status (GET never contacts GitHub); check GitHub; `{version}` stages a signed release for the root update service (202) |
 | POST /admin/firmware/github | Range Control | Download the newest signed FeT Bridge release's images |
-| /match/status, /match/login, /match/logout | Match Control | Session (cookie `fet_match`, path /api/v1/match); user + password, or `admin` + the Range Control password |
+| GET /session; POST /session/login, /session/logout | browser | The one staff sign-in: `{username, password}` (or `admin` + the Range Control password) → cookie `fet_staff`; `GET` says who is signed in, their roles and what they may open |
 | GET /match/formats; POST /match/formats, /match/formats/<id>/delete | Match Control (director to change) | Standard and custom formats |
 | GET, POST /match/matches; GET /match/matches/<n>; POST /match/matches/<n>/start, /command, /flags/<shot> | Match Control | Create (director), start and run (`{action: go\|pause\|resume\|next\|extra\|abort\|start_record}`), decide flagged shots (director) |
 | POST /match/matches/<n>/restart | Match Control (director) | `{phase}`: back to that phase (0 = the beginning); also reopens a finished match |
@@ -320,7 +320,7 @@ backup from /var/backups/fet-monitor in that case.
 | GET /displays/<code> | anyone | What a TV display shows now: `view` (name, `show` targets\|board, `follow` range\|competition\|match\|none, `theme`, `targets`), `now` (match ids), `matches` (scoreboard data, each with `relay_of`), `competitions` (for a scoreboard: a relay's competition, all relays together, with `current_relay`) |
 | GET, POST /admin/displays; POST /admin/displays/<code>, /admin/displays/<code>/delete | Range Control | The saved views (with `now`, and the competitions and matches to choose from); create or change `{name, code, show, follow, competition_id, match_id, targets, theme}` |
 | POST /targets/<id>/start-record | the shooter holding the lane | NRA-style stage: start record shots |
-| GET, POST /admin/match-users; POST /admin/match-users/<name>/delete | Range Control | Match Control users and roles |
+| GET, POST /admin/match-users; POST /admin/match-users/<name>/delete | Range Control | Staff users and their roles (manager, director, officer, coach; several per person) |
 | GET /stream | browser | Server-sent events: small "something changed" hints that make pages refresh |
 
 ## Durability notes

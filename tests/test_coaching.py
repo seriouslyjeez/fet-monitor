@@ -284,15 +284,69 @@ class Http(CtlCase):
     def login(self, name, password, where="coach"):
         return self.req("POST", f"/{where}/login", {"username": name, "password": password})
 
-    def test_each_login_is_its_own(self):
-        self.assertEqual(self.login("dee", "director-password")[0], 401)        # not a coach
-        self.assertEqual(self.login("rivera", "coach-password", "match")[0], 401)  # a coach has no Match Control
-        status, _, match = self.login("dee", "director-password", "match")
-        self.assertEqual(self.req("GET", "/coach/lanes", cookie=match.replace("fet_match", "fet_coach"))[0], 401)
+    def test_one_sign_in_opens_what_the_roles_allow(self):
+        self.core.matches.set_user("jo", ["director", "coach"], "several-roles")
+        status, _, ck = self.req("POST", "/session/login", {"username": "jo", "password": "several-roles"})
+        self.assertEqual((status, ck.split("=")[0]), (200, "fet_staff"))
+        me = self.req("GET", "/session", cookie=ck)[1]
+        self.assertEqual((me["user"], me["roles"], me["can"]), ("jo", ["coach", "director"], {"range": False, "match": True, "coach": True}))
+        self.assertEqual(self.req("GET", "/match/formats", cookie=ck)[0], 200)
+        self.assertEqual(self.req("GET", "/coach/lanes", cookie=ck)[0], 200)
+        self.assertEqual(self.req("GET", "/admin/targets", cookie=ck)[0], 401)
+        self.core.matches.set_user("jo", ["officer"])                       # roles changed: at once, without signing in again
+        self.assertEqual(self.req("GET", "/coach/lanes", cookie=ck)[0], 401)
+        self.core.matches.set_user("jo", ["manager"])                       # a Range Manager may coach too
+        self.assertEqual(self.req("GET", "/coach/lanes", cookie=ck)[0], 200)
+        self.assertEqual(self.req("GET", "/admin/targets", cookie=ck)[0], 200)
+        self.assertEqual(self.req("GET", "/match/formats", cookie=ck)[0], 200)
+        self.assertEqual(self.req("GET", "/session", cookie=ck, header=False)[0], 403)
+        self.assertEqual(self.req("POST", "/session/logout", {}, ck)[0], 200)
+        self.assertFalse(self.req("GET", "/session", cookie=ck)[1]["signed_in"])
+
+    def test_a_role_you_do_not_have_opens_nothing(self):
+        _, _, dee = self.login("dee", "director-password")
+        self.assertEqual(self.req("GET", "/coach/lanes", cookie=dee)[0], 401)
         _, _, coach = self.login("rivera", "coach-password")
-        self.assertEqual(self.req("GET", "/match/formats", cookie=coach.replace("fet_coach", "fet_match"))[0], 401)
+        self.assertEqual(self.req("GET", "/match/formats", cookie=coach)[0], 401)
+        self.assertEqual(self.req("GET", "/admin/targets", cookie=coach)[0], 401)
         self.assertEqual(self.req("GET", "/coach/lanes", cookie=coach, header=False)[0], 403)
         self.assertEqual(self.req("GET", "/coach/lanes", cookie=coach)[0], 200)
+        self.assertEqual(self.login("rivera", "wrong-password")[0], 401)
+
+    def test_the_own_photo_for_the_avatar(self):
+        import base64
+        admin, jpeg = self.server.admin, b"\xff\xd8\xff\xe0 a small photo"
+        admin.dt_ok = lambda uid, role, since: True
+        ck = "fet_staff=" + admin.dt_session({"user_id": 7, "photo": base64.b64encode(jpeg).decode()}, ["coach"], 0)
+        url = self.req("GET", "/session", cookie=ck)[1]["photo"]
+        self.assertTrue(url.startswith("/api/v1/session/photo?v="))
+        def get(cookie):
+            h = http.client.HTTPConnection("127.0.0.1", self.server.server_address[1], timeout=10)
+            self.addCleanup(h.close)
+            h.request("GET", url, headers={"Cookie": cookie} if cookie else {})
+            r = h.getresponse()
+            return r.status, r.getheader("Content-Type"), r.read()
+        self.assertEqual(get(ck), (200, "image/jpeg", jpeg))
+        self.assertEqual(get(None)[0], 404, "nobody else's")
+        for bad in (base64.b64encode(b"<svg onload=x>").decode(), "not base64 !", "A" * 200000, 7):
+            ck = "fet_staff=" + admin.dt_session({"user_id": 7, "photo": bad}, ["coach"], 0)
+            self.assertIsNone(self.req("GET", "/session", cookie=ck)[1]["photo"])
+
+    def test_a_coach_signed_in_with_deeptens(self):
+        admin, held = self.server.admin, {"coach"}
+        admin.dt_ok = lambda uid, role, since: uid == 7 and role in held
+        self.assertIsNone(admin.dt_session({"user_id": 7, "name": "Kim Coach"}, [], 0), "no role: no session")
+        ck = "fet_staff=" + admin.dt_session({"user_id": 7, "name": "Kim Coach"}, ["coach"], 0)
+        self.assertEqual(self.req("GET", "/session", cookie=ck)[1]["can"], {"range": False, "match": False, "coach": True})
+        self.assertEqual(self.req("GET", "/coach/status", cookie=ck)[1], {"logged_in": True, "user": "Kim Coach"})
+        self.core.acquire_control("a1", ALICE, "Alice")
+        self.assertEqual(self.req("POST", "/coach/lanes/a1/ask", {}, ck)[1], {"state": "requested"})
+        self.assertEqual(self.target()["coaching"]["coach"], "Kim Coach")
+        # known by their deepTENS id: a parent's approval of this coach for a child applies here too
+        self.assertEqual(self.core.db.conn().execute("SELECT coach FROM coach_sessions").fetchone()[0], "dt:7")
+        self.assertEqual(self.req("GET", "/session", cookie=ck)[1]["photo"], None)
+        held.clear()                                                        # the role was removed on deepTENS
+        self.assertEqual(self.req("GET", "/coach/lanes", cookie=ck)[0], 401)
 
     def test_ask_answer_view_end(self):
         _, _, ck = self.login("rivera", "coach-password")

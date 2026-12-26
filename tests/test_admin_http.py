@@ -72,7 +72,7 @@ class AdminHttp(unittest.TestCase):
         self.assertEqual((st, set_cookie), (401, None))
         st, body, set_cookie = self.login()
         self.assertEqual(st, 200)
-        for attr in ("HttpOnly", "SameSite=Strict", "Path=/api/v1/admin", "Max-Age="):
+        for attr in ("HttpOnly", "SameSite=Strict", "Path=/api/v1;", "Max-Age="):
             self.assertIn(attr, set_cookie)
         self.assertEqual(self.req("GET", "/api/v1/admin/status")[1]["logged_in"], True)
         self.assertEqual(self.req("GET", "/api/v1/admin/targets")[0], 200)

@@ -24,7 +24,7 @@ card reader, and a phone.
    **address** it shows.
 4. **Open FeT Monitor.** Put the phone back on the range network and open the address, for example
    `http://192.168.1.20/`. Use the IP address: names ending in `.local` do not work on most club networks.
-5. **Sign in to Range Control** (the menu) with the password from step 3. From here you set up targets
+5. **Sign in** (menu, **Staff sign in**) as `admin` with the password from step 3, then open **Range Control**. From here you set up targets
    ([guide 2](#2-your-first-target)), firmware, TV displays, staff logins and the Pi itself.
 
 **WiFi at the firing line is a requirement:** targets and shot monitors need -50 dBm or better, usually from an access
@@ -73,13 +73,19 @@ Shooting never waits for the internet: what is for deepTENS waits on the Pi whil
    choose your range (or create it), and enter the code.
 4. FeT Monitor says **Linked**. On deeptens.com, give your members their roles: Match Director, Range Officer, Coach.
 
+**Signing in.** Staff and coaches sign in once (menu, **Staff sign in**). Their picture at the top right then lists what
+their roles allow, and **Sign out**. The roles:
+Range manager (who may also coach), Match director, Range officer, Coach. On a linked range they can sign in with deepTENS. Someone with no
+role yet presses **Ask the Range Manager for access** there; the Range Manager gives the roles on the range's page at
+deeptens.com. The Pi's own users and `admin` keep working when deepTENS or the internet is down.
+
 ## 4. Coaching at the lanes
 
 A coach can follow a lane from their phone: see the shots, put sight clicks on the lane, switch between practice and
 sighters, start a new series or an ammo test, and look back at earlier series. It is not available during a match.
 
-1. **Add the coach.** On the Pi: **Range Control → Match Control users and coaches**, role **Coach**; the coach then
-   opens **Coaching** in FeT Monitor's menu. With deepTENS: the Range Manager gives the **Coach** role on the range's
+1. **Add the coach.** On the Pi: **Range Control → Staff**, add a user with the **Coach** role (one user can hold
+   several roles); the coach signs in and opens **Coaching** in FeT Monitor's menu. With deepTENS: the Range Manager gives the **Coach** role on the range's
    page at deeptens.com; the coach then opens **Your ranges → Coach at the lanes** (needs the range's internet).
 2. The coach presses **Ask** on a lane. The shooter answers **Yes** or **No** on the lane's display. A lane without a
    display is answered on the lane page or the signed-in athlete's phone.

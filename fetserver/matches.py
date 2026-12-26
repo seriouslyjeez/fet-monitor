@@ -23,6 +23,7 @@ is FLAGGED, and does not count until the match director decides (count / annul /
 """
 from __future__ import annotations
 
+import string
 import json
 from typing import Dict, List, Optional
 
@@ -33,7 +34,7 @@ from fetcore import matchformats as mf
 from fetcore import ranking
 from fetcore import rulebooks as rb
 from fetcore.rulebooks import interruption_time, range_interruption   # noqa: F401 (tests and callers use them from here)
-from .admin import USER_ROLES, USERNAME_RE, MIN_PASSWORD, hash_password
+from .admin import USER_ROLES, MIN_PASSWORD, hash_password, roles_of
 
 from fetcore.matchengine import (ACTIVE, ACTIVE_SQL, CLOSE_MS, DECISIONS, LIVE, MAX_LANES, PACING,   # noqa: F401 (callers
                                  SIGHTER_DECISIONS, UNPLACED_DECISIONS, MatchError, _check, own_clock, rules_of)   # import them from here)
@@ -46,6 +47,23 @@ def _note(v):
         return None
     v = " ".join(v.split())[:300]
     return v or None
+
+
+def username_problem(name):
+    """Why this cannot be a user name, or None."""
+    if not isinstance(name, str) or not name:
+        return "type a user name"
+    if " " in name:
+        return "a user name cannot contain spaces (try jane.smith or jane_smith)"
+    if "@" in name:
+        return "a user name cannot contain @: choose a short name, not an email address"
+    if not set(name) <= set(string.ascii_letters + string.digits + "._-"):
+        return "a user name can use only letters, digits and . _ -"
+    if not 2 <= len(name) <= 32:
+        return f"a user name is 2 to 32 characters, this one has {len(name)}"
+    if name == "admin":
+        return "admin is the Range Control administrator: choose another name"
+    return None
 
 
 class _Facts:
@@ -98,24 +116,31 @@ class Matches:
 
     # ------------------------------------------------------------------------------------------- users
     def users(self) -> List[dict]:
-        return [{"username": r["username"], "role": r["role"]} for r in
+        return [{"username": r["username"], "role": r["role"], "roles": roles_of(r["role"])} for r in
                 self.db.conn().execute("SELECT username, role FROM match_users ORDER BY username")]
 
     def user(self, username: str) -> Optional[dict]:
         r = self.db.conn().execute("SELECT role, pw_json FROM match_users WHERE username=?", (username,)).fetchone()
-        return {"role": r["role"], "pw": json.loads(r["pw_json"])} if r else None
+        return {"role": r["role"], "roles": roles_of(r["role"]), "pw": json.loads(r["pw_json"])} if r else None
 
-    def set_user(self, username, role, password=None) -> None:
-        """Add a user, or change an existing user's role and/or password (password None keeps it)."""
-        if not isinstance(username, str) or not USERNAME_RE.match(username) or username == "admin":
-            raise MatchError("username: 2-32 letters, digits, . _ - (not 'admin')")
-        if role not in USER_ROLES:
-            raise MatchError("role must be director, officer or coach")
+    def set_user(self, username, roles, password=None, new=False) -> None:
+        """Add a user, or change an existing user's roles and/or password (password None keeps it). roles: a list, or
+        "director,coach". new: adding, so a name already in use is refused."""
+        why = username_problem(username)
+        if why:
+            raise MatchError(why)
+        wanted = roles.split(",") if isinstance(roles, str) else roles
+        if not isinstance(wanted, list) or not wanted or any(r not in USER_ROLES for r in wanted):
+            raise MatchError("choose at least one role: range manager, director, officer or coach")
         existing = self.user(username)
+        if new and existing is not None:
+            raise MatchError(f"there is already a user {username}: change their roles or password in the list")
         if password is None and existing is None:
-            raise MatchError("a new user needs a password")
+            raise MatchError(f"a new user needs a password of at least {MIN_PASSWORD} characters")
         if password is not None and (not isinstance(password, str) or len(password) < MIN_PASSWORD):
-            raise MatchError(f"the password must be at least {MIN_PASSWORD} characters")
+            raise MatchError(f"the password is too short: it needs at least {MIN_PASSWORD} characters"
+                             + (f", this one has {len(password)}" if isinstance(password, str) else ""))
+        role = ",".join(roles_of(",".join(wanted)))
         pw = json.dumps(hash_password(password)) if password is not None else json.dumps(existing["pw"])
         with self.db.write() as c:
             c.execute("INSERT INTO match_users (username, role, pw_json, created_ms) VALUES (?,?,?,?) "

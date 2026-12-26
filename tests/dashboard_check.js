@@ -438,8 +438,8 @@ assert.deepStrictEqual(['256.1.1.1', '1.2.3', 'evil.com', '1.2.3.4/x', '"><b>', 
 // Range Control screen
 assert(rangeView(state({rc: null})).includes('Loading'));
 assert(rangeView(state({rc: {status: {password_set: false, logged_in: false}}})).includes('set-password --data-dir /var/lib/fet-monitor'));
-const rcLogin = rangeView(state({rc: {status: {password_set: true, logged_in: false}, msg: '<b>x</b>'}}));
-assert(rcLogin.includes('type="password"') && rcLogin.includes('data-act="rclogin"') && !rcLogin.includes('<b>x</b>') && rcLogin.includes('&lt;b&gt;x'));
+const rcLogin = rangeView(state({rc: {status: {password_set: true, logged_in: false}}, signMsg: '<b>x</b>'}));
+assert(rcLogin.includes('type="password"') && rcLogin.includes('data-act="slogin"') && !rcLogin.includes('<b>x</b>') && rcLogin.includes('&lt;b&gt;x'));
 const rcData = {targets: D.targets.map(asOther), banned: [{device_id: 'bad-1', name: '<i>Rogue</i>', ip: '10.0.0.9', last_seen: '2026-10-25T10:00:00Z'}]};
 const rcIn = s => rangeView(state({rc: Object.assign({status: {password_set: true, logged_in: true}, data: rcData}, s || {})}));
 const none = rcIn({sel: {}});
@@ -553,7 +553,7 @@ assert.deepStrictEqual([0, 999, 1000, 59001, 60000, 4500000, 3599000, 3600000].m
 assert.strictEqual(remainingNow({state: 'paused', remaining_ms: 5000, ends_at_ms: 1}, 0), 5000, 'paused: frozen');
 assert(Math.abs(remainingNow({state: 'running', ends_at_ms: Date.now() + 10000}, 0) - 10000) < 100);
 const MCS = (o) => state({mc: Object.assign({status: {logged_in: true, user: 'md', role: 'director', users_defined: true}, matches: [], formats: [], targets: []}, o || {})});
-assert(matchView(state({mc: {status: {logged_in: false, users_defined: false}}})).includes('data-act="mclogin"') && matchView(state({mc: {status: {logged_in: false, users_defined: false}}})).includes('match-user add'));
+assert(matchView(state({mc: {status: {logged_in: false, users_defined: false}}})).includes('data-act="slogin"') && matchView(state({mc: {status: {logged_in: false, users_defined: false}}})).includes('match-user add'));
 {
   const tab = t => matchView(Object.assign(MCS(), {mcTab: t}));
   assert(/<nav class="tabs"><a href="#\/match" class="on" aria-current="page">Competitions<\/a>/.test(tab('comps')) && tab('comps').includes('data-act="mccnew"'), 'Competitions: the default tab');
@@ -621,6 +621,26 @@ assert(!matchBanner(Object.assign({}, info, {kind: 'record'}), mine, state()).in
 assert(matchBanner(Object.assign({}, info, {state: 'ready'}), mine, state()).includes('Waiting for the start'));
 assert.strictEqual(matchBanner(null, mine, state()), '');
 assert(matchUsersPanel([{username: '<x>', role: 'director'}], '').includes('&lt;x&gt;') && matchUsersPanel([], '').includes('data-act="rcmuadd"'));
+{                                                 // one sign-in: the roles say what it opens (user 2026-12-26)
+  const {signinView, drawerHtml} = X, was = X.S.me;
+  X.S.me = {signed_in: false, can: {}};
+  assert(signinView().includes('data-act="slogin"'));
+  const out = drawerHtml([], {}, {me: X.S.me});
+  assert(out.includes('Staff sign in') && !out.includes('#/range') && !out.includes('#/match') && !out.includes('#/coaching'), 'signed out: no staff screens');
+  X.S.me = {signed_in: true, user: '<jo>', roles: ['coach'], can: {coach: true}};
+  const coach = drawerHtml([], {}, {me: X.S.me});
+  assert(coach.includes('#/coaching') && !coach.includes('#/range') && !coach.includes('#/match'), 'a coach sees Coaching only');
+  assert(signinView().includes('(Coach)') && !signinView().includes('data-act="ssout"'), 'sign-out is in the avatar menu');
+  const {avatarHtml, initialsOf} = X;
+  assert.deepStrictEqual([initialsOf('Kim Ann Lee'), initialsOf('kim.lee@club.org'), initialsOf('jane_smith'), initialsOf('admin'), initialsOf('')], ['KL', 'K', 'JS', 'A', '?']);
+  assert(avatarHtml(X.S.me, false).includes('&lt;') && !avatarHtml(X.S.me, false).includes('<jo>') && !avatarHtml(X.S.me, false).includes('ssout'), 'closed: the picture only');
+  const open = avatarHtml(X.S.me, true);
+  assert(open.includes('data-act="ssout"') && open.includes('#/coaching') && !open.includes('#/range'), 'open: where they may go, and sign out');
+  assert(avatarHtml({signed_in: true, user: 'Kim Lee', photo: '/api/v1/session/photo?v=1', can: {}}, false).includes('<img src="/api/v1/session/photo?v=1"'));
+  assert.strictEqual(avatarHtml({signed_in: false}, true), '');
+  assert(rangeView(state({rc: {status: {password_set: true, logged_in: false}}})).includes('do not include Range Control'), 'signed in without the role');
+  X.S.me = was;
+}
 // during a Match Control match the shooter's own Sighter/Record buttons are not offered (the clock switches the target)
 assert.strictEqual(count(infoPanel(Object.assign(asMine(recordT), {match: {state: 'running'}}), recordT.view, 'record', state()), /data-act="mode"/g), 0);
 assert.strictEqual(count(infoPanel(asMine(recordT), recordT.view, 'record', state()), /data-act="mode"/g), 2);

@@ -159,9 +159,9 @@ def cmd_set_password(args, data_dir: Path) -> int:
 def cmd_match_user(args, db: Database, data_dir: Path) -> int:
     """Match Control users without the web page:
         match-user list
-        match-user add NAME --role director|officer      (asks for the password, or --password-stdin)
+        match-user add NAME --role ROLE[,ROLE]           (asks for the password, or --password-stdin)
         match-user passwd NAME                           (new password)
-        match-user role NAME --role director|officer
+        match-user role NAME --role ROLE[,ROLE]          (manager, director, officer, coach)
         match-user remove NAME
     Changes take effect at once; sessions of a changed user end at their next request."""
     from .matches import MatchError
@@ -208,7 +208,7 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="fetserver")
     ap.add_argument("command", nargs="?", default="serve", choices=["serve", "backup", "rescore", "check", "set-password", "match-user"])
     ap.add_argument("args", nargs="*", help="match-user: list | add NAME | passwd NAME | role NAME | remove NAME")
-    ap.add_argument("--role", choices=["director", "officer", "coach"], help="match-user: the user's role")
+    ap.add_argument("--role", help="match-user: the user's roles: manager, director, officer, coach (several: director,coach)")
     ap.add_argument("--data-dir", default="./data")
     ap.add_argument("--host", default="0.0.0.0")
     ap.add_argument("--port", type=int, default=8080)

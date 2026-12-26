@@ -88,28 +88,19 @@ class MatchHttp(MatchHttpBase):
         self.assertEqual(self.login("nobody", "whatever-x")[0], 401)
         st, cookie = self.login("ro", "officer-pass")
         self.assertEqual(st, 200)
-        for attr in ("fet_match=", "HttpOnly", "SameSite=Strict", "Path=/api/v1/match"):
+        for attr in ("fet_staff=", "HttpOnly", "SameSite=Strict", "Path=/api/v1;"):
             self.assertIn(attr, cookie)
         self.assertEqual(self.req("GET", "/api/v1/match/status", who="ro")[1]["role"], "officer")
         self.assertEqual(self.login("admin", "range-pass")[0], 200)
         self.assertEqual(self.req("GET", "/api/v1/match/status", who="admin")[1]["role"], "admin")
         self.assertEqual(self.req("GET", "/api/v1/match/matches", who="ro", header=False)[0], 403, "cross-site guard")
         self.assertEqual(self.req("GET", "/api/v1/match/matches")[0], 401)
-        # a Match Control cookie is no Range Control login, and the other way round
-        self.assertEqual(self.req("GET", "/api/v1/admin/targets", who="admin")[0], 401)
+        # one sign-in: the built-in admin has every role, a range officer has no Range Control
+        self.assertEqual(self.req("GET", "/api/v1/admin/targets", who="admin")[0], 200)
+        self.assertEqual(self.req("GET", "/api/v1/admin/targets", who="ro")[0], 401)
 
-    def test_session_kinds_do_not_mix_and_cli_password_change_ends_sessions(self):
+    def test_cli_password_change_ends_sessions(self):
         self.login("ro", "officer-pass")
-        st, body, cookie = self.req("POST", "/api/v1/admin/login", {"password": "range-pass"})
-        rc_token = cookie.split(";")[0].split("=", 1)[1]
-        mc_token = self.cookies["ro"].split("=", 1)[1]
-        self.cookies["rc-as-match"] = "fet_match=" + rc_token
-        self.cookies["match-as-rc"] = "fet_admin=" + mc_token
-        self.assertEqual(self.req("GET", "/api/v1/match/matches", who="rc-as-match")[0], 401, "a Range Control token is no Match Control login")
-        self.assertEqual(self.req("GET", "/api/v1/admin/targets", who="match-as-rc")[0], 401, "a Match Control token is no Range Control login")
-        self.login("admin", "range-pass")                                   # admin's Match Control session carries the RC password
-        self.cookies["admin-match-as-rc"] = "fet_admin=" + self.cookies["admin"].split("=", 1)[1]
-        self.assertEqual(self.req("GET", "/api/v1/admin/targets", who="admin-match-as-rc")[0], 401, "still not a Range Control login")
         self.assertEqual(self.req("GET", "/api/v1/match/matches", who="ro")[0], 200)
         self.core.matches.set_user("ro", "officer", "changed-on-cli")          # like python3 -m fetserver match-user passwd
         self.assertEqual(self.req("GET", "/api/v1/match/matches", who="ro")[0], 401, "the old session ends with the old password")

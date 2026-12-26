@@ -20,7 +20,8 @@ on GitHub, or already published.
 ## Who does what, and the order with deepTENS
 
 Claude prepares everything (versions, tests, builds, notes) and pushes or publishes only after the maintainer says so.
-The maintainer runs every step that signs (the passphrase is typed into their own terminal, never into a chat).
+Signing needs the maintainer's approval in 1Password each time (a fingerprint): Claude may start it. The publishing token
+is only ever typed into the maintainer's own terminal, never into a chat.
 When `fetcore` changed: push fet-monitor first, then point `deeptens/requirements.txt` at that commit, test, push
 deepTENS, and run its *images* workflow (that run approves the production deploy).
 

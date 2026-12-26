@@ -102,7 +102,7 @@ class Users(MatchCase):
     def test_users(self):
         self.m.set_user("ro.jane", "officer", "secret-pass")
         self.m.set_user("md-bob", "director", "other-pass")
-        self.assertEqual(self.m.users(), [{"username": "md-bob", "role": "director"}, {"username": "ro.jane", "role": "officer"}])
+        self.assertEqual([(u["username"], u["roles"]) for u in self.m.users()], [("md-bob", ["director"]), ("ro.jane", ["officer"])])
         self.m.set_user("ro.jane", "director")                   # role change keeps the password
         self.assertEqual(self.m.user("ro.jane")["role"], "director")
         for name, role, pw in (("admin", "officer", "secret-pass"), ("x", "officer", "secret-pass"), ("ok-name", "boss", "secret-pass"),
@@ -111,6 +111,27 @@ class Users(MatchCase):
                 self.m.set_user(name, role, pw)
         self.assertTrue(self.m.remove_user("md-bob"))
         self.assertFalse(self.m.remove_user("md-bob"))
+
+    def test_several_roles(self):
+        self.m.set_user("jo", ["coach", "officer"], "secret-pass", new=True)
+        self.assertEqual((self.m.user("jo")["role"], self.m.user("jo")["roles"]), ("officer,coach", ["officer", "coach"]))
+        self.m.set_user("jo", "director,officer,coach")
+        self.assertEqual(self.m.user("jo")["roles"], ["director", "officer", "coach"])
+
+    def test_a_refusal_says_what_is_wrong(self):
+        self.m.set_user("jo", ["officer"], "secret-pass")
+        for name, roles, pw, words in (("Jane Smith", ["coach"], "secret-pass", "spaces"),
+                                       ("jane@club.org", ["coach"], "secret-pass", "not an email"),
+                                       ("j/s", ["coach"], "secret-pass", "only letters"),
+                                       ("j", ["coach"], "secret-pass", "this one has 1"),
+                                       ("admin", ["coach"], "secret-pass", "Range Control administrator"),
+                                       ("", ["coach"], "secret-pass", "type a user name"),
+                                       ("jane", [], "secret-pass", "at least one role"),
+                                       ("jane", ["coach"], "short", "this one has 5"),
+                                       ("jane", ["coach"], None, "needs a password"),
+                                       ("jo", ["coach"], "secret-pass", "already a user jo")):
+            with self.assertRaisesRegex(MatchError, words):
+                self.m.set_user(name, roles, pw, new=True)
 
 
 class Running(MatchCase):

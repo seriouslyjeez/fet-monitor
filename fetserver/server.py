@@ -1,6 +1,7 @@
 """HTTP/JSON API (standard library only)."""
 from __future__ import annotations
 
+import hashlib
 import hmac
 import json
 import logging
@@ -15,7 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 from . import __version__
-from .admin import ADMIN_MAX_S, COOKIE, COOKIE_PATH, MATCH_COOKIE, MATCH_COOKIE_PATH, MIN_PASSWORD, Admin, hash_password, verify_password, COACH_COOKIE, COACH_COOKIE_PATH
+from .admin import ADMIN_MAX_S, COOKIE, COOKIE_PATH, MIN_PASSWORD, Admin, hash_password, verify_password, match_role
 from .corrections import OFFICER_KINDS
 from .matches import MatchError
 from .athletes import SigninError
@@ -89,16 +90,82 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    STAFF = {"range_manager", "match_director", "range_officer"}
+    STAFF = {"range_manager", "match_director", "range_officer", "coach"}
 
     @staticmethod
-    def _session_cookies(toks: dict) -> list:
-        out = []
-        if toks.get("rc"):
-            out.append(("Set-Cookie", f"{COOKIE}={toks['rc']}; Path={COOKIE_PATH}; HttpOnly; SameSite=Strict; Max-Age={ADMIN_MAX_S}"))
-        if toks.get("match"):
-            out.append(("Set-Cookie", f"{MATCH_COOKIE}={toks['match']}; Path={MATCH_COOKIE_PATH}; HttpOnly; SameSite=Strict; Max-Age={ADMIN_MAX_S}"))
-        return out
+    def _session_cookies(token) -> list:
+        if not token:
+            return []
+        return [("Set-Cookie", f"{COOKIE}={token}; Path={COOKIE_PATH}; HttpOnly; SameSite=Strict; Max-Age={ADMIN_MAX_S}")]
+
+    @staticmethod
+    def _cleared_cookie() -> list:
+        return [("Set-Cookie", f"{COOKIE}=; Path={COOKIE_PATH}; HttpOnly; SameSite=Strict; Max-Age=0")]
+
+    def _token(self):
+        try:
+            c = SimpleCookie(self.headers.get("Cookie", ""))
+        except CookieError:
+            return None
+        return c[COOKIE].value if COOKIE in c else None
+
+    def _sign_in(self, username, payload, what: str) -> None:
+        """The one staff sign-in with a password (a local user, or "admin" with the Range Control password)."""
+        status, value = self.server.admin.sign_in(username, payload.get("password"), self.client_address[0])
+        if status == "ok":
+            return self._send(200, {"logged_in": True}, headers=self._session_cookies(value))
+        if status == "locked":
+            return self._send(429, {"error": "too many wrong passwords", "retry_after": value}, headers=[("Retry-After", str(value))])
+        if status == "unset":
+            return self._send(409, {"error": "no Range Control password is set; set it on the Pi"})
+        log.warning("%s: failed login for %r from %s", what, str(username)[:32], self.client_address[0])
+        return self._send(401, {"error": "wrong password" if what == "Range Control" else "wrong username or password"})
+
+    def _sign_out(self) -> None:
+        coach = self.server.admin.coach_session(self._token())
+        if coach:
+            self.server.core.coaching.end_all_of(coach)
+        self.server.admin.logout(self._token())
+        return self._send(200, {"logged_in": False}, headers=self._cleared_cookie())
+
+    def _session(self, path: str, method: str) -> None:
+        """Who is signed in on this browser and what they may open; signing in and out."""
+        admin: Admin = self.server.admin
+        if path == "/api/v1/session/photo" and method == "GET":     # an <img>: it cannot send the header; own photo only
+            photo = admin.photo(self._token())                      # (the cookie is SameSite=Strict)
+            if photo is None:
+                return self._send(404, {"error": "no photo"})
+            self.send_response(200)
+            self.send_header("Content-Type", "image/jpeg")
+            self.send_header("Content-Length", str(len(photo)))
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Cache-Control", "private, no-cache")
+            self.end_headers()
+            return self.wfile.write(photo)
+        if not self._admin_request_ok():
+            if method == "POST":
+                self.rfile.read(min(int(self.headers.get("Content-Length", "0") or 0), MAX_BODY))
+            return self._send(403, {"error": "sign-in requests must come from the FeT Monitor page"})
+        payload = {}
+        if method == "POST":
+            payload = self._read_json()
+            if not isinstance(payload, dict):
+                raise BadRequest("body must be an object")
+        if path == "/api/v1/session" and method == "GET":
+            w = admin.who(self._token())
+            roles = w["roles"] if w else set()
+            photo = admin.photo(self._token())
+            return self._send(200, {"signed_in": bool(w), "user": w["user"] if w else None, "roles": sorted(roles),
+                                    "can": {"range": "manager" in roles, "match": admin.match_session(self._token()) is not None,
+                                            "coach": "coach" in roles},
+                                    "photo": "/api/v1/session/photo?v=" + hashlib.sha256(photo).hexdigest()[:8] if photo else None,
+                                    "admin_password_set": admin.password_set(),
+                                    "users_defined": bool(self.server.core.matches.users())})
+        if path == "/api/v1/session/login" and method == "POST":
+            return self._sign_in(payload.get("username"), payload, "Sign-in")
+        if path == "/api/v1/session/logout" and method == "POST":
+            return self._sign_out()
+        self._send(404, {"error": "not found"})
 
     def _html(self, status: int, title: str, text: str, back: str = "/#/range") -> None:
         body = ("<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'><title>%s</title>"
@@ -128,7 +195,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._html(404, "Sign in with deepTENS", "This FeT Monitor has no deepTENS link.")
         if path.endswith("/start"):
             to = (q.get("to") or ["range"])[0]
-            to = to if to in ("range", "match") else "range"
+            to = to if to in ("range", "match", "coaching", "home") else "home"
             host = self.headers.get("Host", "")
             if not re.fullmatch(r"[A-Za-z0-9.\-]{1,100}(:[0-9]{1,5})?|\[[0-9A-Fa-f:.]{2,60}\](:[0-9]{1,5})?", host):
                 return self._html(400, "Sign in with deepTENS", "Open FeT Monitor by its address and try again.")
@@ -143,9 +210,9 @@ class Handler(BaseHTTPRequestHandler):
         if not self.STAFF & set(roles):
             return self._html(403, "No staff role", f"{user.get('email', '')} has no staff role at this range on deepTENS. "
                               "Its Range Manager can give one.", "/#/" + to)
-        toks = admin.dt_sessions(user, roles, int(dt.clock() * 1000))
+        token = admin.dt_session(user, roles, int(dt.clock() * 1000))
         log.warning("Signed in with deepTENS from %s: %s (%s)", self.client_address[0], user.get("email"), ", ".join(roles))
-        return self._redirect("/#/" + to, self._session_cookies(toks))
+        return self._redirect("/#/" + ("" if to == "home" else to), self._session_cookies(token))
 
     def _signin_offline(self) -> None:
         """No internet: a staff member signs in with their email and offline passcode, checked against the roster
@@ -167,10 +234,15 @@ class Handler(BaseHTTPRequestHandler):
             admin._failed(addr, now)
             log.warning("Offline sign-in refused for %r from %s", str(email)[:60], addr)
             return self._send(401, {"error": "wrong email or passcode, or this Pi has no recent staff list from deepTENS"})
-        toks = admin.dt_sessions({"user_id": m.get("user_id"), "name": m.get("name"), "email": m.get("email")}, m.get("roles", []),
+        token = admin.dt_session({"user_id": m.get("user_id"), "name": m.get("name"), "email": m.get("email")}, m.get("roles", []),
                                  int(dt.clock() * 1000), how="offline passcode")
+        if token is None:
+            return self._send(403, {"error": "you have no role at this range yet: its Range Manager gives one on deepTENS"})
         log.warning("Offline sign-in from %s: %s (%s)", addr, m.get("email"), ", ".join(m.get("roles", [])))
-        return self._send(200, {"range_control": "rc" in toks, "match_control": "match" in toks}, headers=self._session_cookies(toks))
+        roles = set(m.get("roles", []))
+        return self._send(200, {"range_control": "range_manager" in roles,
+                                "match_control": bool(roles & {"range_manager", "match_director", "range_officer"}),
+                                "coaching": "coach" in roles}, headers=self._session_cookies(token))
 
     def _read_json(self):
         try:
@@ -236,29 +308,14 @@ class Handler(BaseHTTPRequestHandler):
             payload = self._read_json()
             if not isinstance(payload, dict):
                 raise BadRequest("body must be an object")
-        try:
-            token = SimpleCookie(self.headers.get("Cookie", ""))[COACH_COOKIE].value
-        except (CookieError, KeyError):
-            token = None
-        coach = admin.coach_session(token, core.matches.user)
-        clear = f"{COACH_COOKIE}=; Path={COACH_COOKIE_PATH}; HttpOnly; SameSite=Strict; Max-Age=0"
+        token = self._token()
+        coach = admin.coach_session(token)
         if path == "/api/v1/coach/status" and method == "GET":
-            return self._send(200, {"logged_in": coach is not None, "user": coach})
+            return self._send(200, {"logged_in": coach is not None, "user": admin.coach_name(token) if coach else None})
         if path == "/api/v1/coach/login" and method == "POST":
-            status, value = admin.login_match(payload.get("username"), payload.get("password"), self.client_address[0],
-                                              core.matches.user, coach=True)
-            if status == "ok":
-                cookie = f"{COACH_COOKIE}={value}; Path={COACH_COOKIE_PATH}; HttpOnly; SameSite=Strict; Max-Age={ADMIN_MAX_S}"
-                return self._send(200, {"logged_in": True}, headers=[("Set-Cookie", cookie)])
-            if status == "locked":
-                return self._send(429, {"error": "too many wrong passwords", "retry_after": value}, headers=[("Retry-After", str(value))])
-            log.warning("Coach: failed login for %r from %s", str(payload.get("username"))[:32], self.client_address[0])
-            return self._send(401, {"error": "wrong username or password"})
+            return self._sign_in(payload.get("username"), payload, "Coach")
         if path == "/api/v1/coach/logout" and method == "POST":
-            if coach:
-                core.coaching.end_all_of(coach)
-            admin.logout(token)
-            return self._send(200, {"logged_in": False}, headers=[("Set-Cookie", clear)])
+            return self._sign_out()
         if coach is None:
             return self._send(401, {"error": "log in as a coach"})
         if path == "/api/v1/coach/lanes" and method == "GET":
@@ -271,7 +328,7 @@ class Handler(BaseHTTPRequestHandler):
             if what is None and method == "GET":
                 return self._send(200, core.coaching.view(coach, did))
             if method == "POST" and what == "ask":
-                return self._send(200, core.coaching.ask(coach, did))
+                return self._send(200, core.coaching.ask(coach, did, admin.coach_name(token)))
             if method == "POST" and what == "end":
                 return self._send(200, {"ended": core.coaching.end(coach, did)})
             if method == "POST" and what == "sights":
@@ -279,13 +336,6 @@ class Handler(BaseHTTPRequestHandler):
             if method == "POST" and what == "mode":
                 return self._send(200, core.coaching.mode(coach, did, payload.get("mode"), payload.get("new_series"), payload.get("label")))
         self._send(404, {"error": "not found"})
-
-    def _match_token(self):
-        try:
-            c = SimpleCookie(self.headers.get("Cookie", ""))
-        except CookieError:
-            return None
-        return c[MATCH_COOKIE].value if MATCH_COOKIE in c else None
 
     def _match(self, path: str, method: str) -> None:
         """Match Control. Directors (and the Range Control admin) create formats and matches and decide flagged
@@ -297,7 +347,7 @@ class Handler(BaseHTTPRequestHandler):
             if method == "POST":
                 self.rfile.read(min(int(self.headers.get("Content-Length", "0") or 0), MAX_BODY))
             return self._send(403, {"error": "Match Control requests must come from the FeT Monitor page"})
-        sess = admin.match_session(self._match_token(), mc.user)
+        sess = admin.match_session(self._token())
         rbm = RULEBOOK_RE.match(path)
         if rbm and method == "POST":                   # a rulebook: download it from its publisher, or upload the PDF
             return self._rulebook(sess, rbm.group(1), rbm.group(2))
@@ -328,21 +378,12 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(payload, dict):
                 raise BadRequest("body must be an object")
         if path == "/api/v1/match/status" and method == "GET":
-            return self._send(200, {"logged_in": bool(sess), **(sess or {}), "users_defined": any(u["role"] != "coach" for u in mc.users()),
+            return self._send(200, {"logged_in": bool(sess), **(sess or {}), "users_defined": any(match_role(u["roles"]) for u in mc.users()),
                                     "admin_password_set": admin.password_set()})
         if path == "/api/v1/match/login" and method == "POST":
-            status, value = admin.login_match(payload.get("username"), payload.get("password"), self.client_address[0], mc.user)
-            if status == "ok":
-                cookie = f"{MATCH_COOKIE}={value}; Path={MATCH_COOKIE_PATH}; HttpOnly; SameSite=Strict; Max-Age={ADMIN_MAX_S}"
-                return self._send(200, {"logged_in": True}, headers=[("Set-Cookie", cookie)])
-            if status == "locked":
-                return self._send(429, {"error": "too many wrong passwords", "retry_after": value}, headers=[("Retry-After", str(value))])
-            log.warning("Match Control: failed login for %r from %s", str(payload.get("username"))[:32], self.client_address[0])
-            return self._send(401, {"error": "wrong username or password"})
+            return self._sign_in(payload.get("username"), payload, "Match Control")
         if path == "/api/v1/match/logout" and method == "POST":
-            admin.logout(self._match_token())
-            return self._send(200, {"logged_in": False},
-                              headers=[("Set-Cookie", f"{MATCH_COOKIE}=; Path={MATCH_COOKIE_PATH}; HttpOnly; SameSite=Strict; Max-Age=0")])
+            return self._sign_out()
         if not sess:
             return self._send(401, {"error": "log in to Match Control"})
         who, role = sess["user"], sess["role"]
@@ -612,7 +653,7 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             self.close_connection = True
             raise BadRequest("Content-Length required")
-        if not self.server.admin.check(self._admin_token()):
+        if not self.server.admin.check(self._token()):
             self.close_connection = True
             return self._send(401, {"error": "log in to Range Control"})
         if (self.headers.get("Content-Type") or "").split(";")[0].strip().lower() != "application/octet-stream":
@@ -655,13 +696,6 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self.wfile.write(data[i:i + DEVICE_FW_CHUNK])
 
-    def _admin_token(self):
-        try:
-            c = SimpleCookie(self.headers.get("Cookie", ""))
-        except CookieError:
-            return None
-        return c[COOKIE].value if COOKIE in c else None
-
     def _admin(self, path: str, method: str) -> None:
         admin: Admin = self.server.admin
         core: Core = self.server.core
@@ -670,7 +704,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.rfile.read(min(int(self.headers.get("Content-Length", "0") or 0), MAX_BODY))
             return self._send(403, {"error": "admin requests must come from the FeT Monitor page"})
         if path == "/api/v1/admin/status" and method == "GET":
-            return self._send(200, {"password_set": admin.password_set(), "logged_in": admin.check(self._admin_token())})
+            return self._send(200, {"password_set": admin.password_set(), "logged_in": admin.check(self._token())})
         if path == "/api/v1/admin/firmware" and method == "POST":
             return self._firmware_upload()
         if path == "/api/v1/admin/target-firmware" and method == "POST":
@@ -684,22 +718,10 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(payload, dict):
                 raise BadRequest("body must be an object")
         if path == "/api/v1/admin/login" and method == "POST":
-            status, value = admin.login(payload.get("password"), self.client_address[0])
-            if status == "ok":
-                cookie = f"{COOKIE}={value}; Path={COOKIE_PATH}; HttpOnly; SameSite=Strict; Max-Age={ADMIN_MAX_S}"
-                return self._send(200, {"logged_in": True}, headers=[("Set-Cookie", cookie)])
-            if status == "locked":
-                return self._send(429, {"error": "too many wrong passwords", "retry_after": value},
-                                  headers=[("Retry-After", str(value))])
-            if status == "unset":
-                return self._send(409, {"error": "no Range Control password is set; set it on the Pi"})
-            log.warning("Range Control: wrong password from %s", self.client_address[0])
-            return self._send(401, {"error": "wrong password"})
+            return self._sign_in("admin", payload, "Range Control")
         if path == "/api/v1/admin/logout" and method == "POST":
-            admin.logout(self._admin_token())
-            return self._send(200, {"logged_in": False},
-                              headers=[("Set-Cookie", f"{COOKIE}=; Path={COOKIE_PATH}; HttpOnly; SameSite=Strict; Max-Age=0")])
-        if not admin.check(self._admin_token()):
+            return self._sign_out()
+        if not admin.check(self._token()):
             return self._send(401, {"error": "log in to Range Control"})
         if path == "/api/v1/admin/athletes" and method == "GET":         # the range's athletes (roster), to sign one in
             return self._send(200, {"athletes": core.athletes.roster_athletes()})
@@ -905,12 +927,16 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/v1/admin/match-users" and method == "POST":
             name = payload.get("username")
             try:
-                core.matches.set_user(name, payload.get("role"), payload.get("password") or None)
+                core.matches.set_user(name, payload.get("roles", payload.get("role")), payload.get("password") or None,
+                                      new=payload.get("new") is True)
             except MatchError as exc:
                 return self._send(400, {"error": str(exc)})
-            admin.drop_user(name)                      # a new role or password ends that user's sessions
-            core.coaching.end_all_of(name)
-            log.info("Range Control from %s: Match Control user %s set (%s)", self.client_address[0], name, payload.get("role"))
+            if payload.get("password"):                # a new password ends their sessions; roles apply at once anyway
+                admin.drop_user(name)
+                core.coaching.end_all_of(name)
+            elif not {"coach", "manager"} & set(core.matches.user(name)["roles"]):
+                core.coaching.end_all_of(name)
+            log.info("Range Control from %s: Match Control user %s set (%s)", self.client_address[0], name, core.matches.user(name)["role"])
             return self._send(200, {"users": core.matches.users()})
         mu = MATCH_USER_DELETE_RE.match(path)
         if mu and method == "POST":
@@ -1103,6 +1129,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._dt_signin(url.path, q)
         if url.path in ("/", "/index.html") or DISPLAY_PAGE_RE.match(url.path):
             return self._page()
+        if url.path == "/api/v1/session" or url.path.startswith("/api/v1/session/"):
+            return self._session(url.path, "GET")
         if url.path.startswith("/api/v1/admin/"):
             return self._admin(url.path, "GET")
         if url.path.startswith("/api/v1/match/"):
@@ -1281,6 +1309,8 @@ class Handler(BaseHTTPRequestHandler):
         url = urlparse(self.path)
         core: Core = self.server.core
         ip = self.client_address[0]
+        if url.path == "/api/v1/session" or url.path.startswith("/api/v1/session/"):
+            return self._session(url.path, "POST")
         if url.path.startswith("/api/v1/admin/"):
             return self._admin(url.path, "POST")
         if url.path.startswith("/api/v1/match/"):
@@ -1423,6 +1453,7 @@ class FetHTTPServer(ThreadingHTTPServer):
         self.firmware = firmware if firmware is not None else FirmwareStore(None)
         self.updates = updates if updates is not None else Updates(None)
         self.admin = admin if admin is not None else Admin(None)     # no data dir: no password, Range Control refuses
+        self.admin.users = core.matches.user
         self.stopping = False
         self.stream_keepalive_s = 15
 

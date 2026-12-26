@@ -338,7 +338,7 @@ to check a signature (Python's standard library could not).
 
 **The roster.** `POST /api/monitor/v1/roster` → `{"range", "members": [{"user_id", "name", "email", "roles",
 "passcode"}], "issued_ms"}`, fetched every 10 minutes and after each sign-in, kept in `<data dir>/deeptens-roster.json`
-(mode 600). `passcode` is the person's offline passcode as a slow hash in the Pi's own format
+(mode 600). `roles` can hold `range_manager`, `match_director`, `range_officer` and `coach`. `passcode` is the person's offline passcode as a slow hash in the Pi's own format
 (`{"alg": "pbkdf2-sha256", "iter": 310000, "salt", "hash"}`), never the passcode. A session made through deepTENS
 ends when a roster fetched after it no longer gives the role, or when the Pi is unlinked.
 
