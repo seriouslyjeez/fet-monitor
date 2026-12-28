@@ -605,6 +605,27 @@ MIGRATIONS = [
     -- The past series a deepTENS coach has open (docs/PLAN-coach.md, stage 4).
     ALTER TABLE coach_sessions ADD COLUMN review_series INTEGER;
     """,
+    # 43: echoes, and the coach's group-centre switch. A faceplate strike on one lane makes neighbouring targets' microphones report a "miss" at the same
+    # moment (range data 2026-12-27: all 28 such reports, 1-2 microphones, 84-89 ms from a shot of the lane between
+    # them). Such a report is not a shot: it is kept here, with the event it echoes, instead of in shots.
+    """
+    CREATE TABLE echoes (
+        id              INTEGER PRIMARY KEY,
+        event_id        INTEGER NOT NULL UNIQUE REFERENCES events(id),
+        device_id       TEXT NOT NULL,
+        event_ms        INTEGER NOT NULL,
+        shot_number     INTEGER,
+        mic_mask        INTEGER NOT NULL,
+        segment_id      INTEGER,
+        series_id       INTEGER,
+        stream          TEXT,
+        source_event_id INTEGER NOT NULL REFERENCES events(id),
+        source_device   TEXT NOT NULL
+    );
+    CREATE INDEX echoes_source ON echoes (source_event_id);
+    CREATE INDEX echoes_series ON echoes (series_id);
+    ALTER TABLE coach_sessions ADD COLUMN show_center INTEGER NOT NULL DEFAULT 0;
+    """,
 ]
 
 

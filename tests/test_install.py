@@ -167,9 +167,11 @@ class InstallerBase(unittest.TestCase):
                     except ProcessLookupError:
                         pass
 
-    def run_install(self, *args, stdin="", uid=0):
+    def run_install(self, *args, stdin="", uid=0, health_wait=None):
         env = dict(os.environ, FETM_ROOT=str(self.root), FETM_PORT=str(self.port), FAKE_UID=str(uid),
                    PATH=f"{self.bin}{os.pathsep}{os.environ['PATH']}")
+        if health_wait:                                        # for a run where no server will ever answer
+            env["FETM_HEALTH_WAIT"] = str(health_wait)
         return subprocess.run([BASH, str(ROOT / "install.sh"), *args], input=stdin, capture_output=True, text=True,
                               env=env, timeout=180, start_new_session=True)   # no controlling tty: getpass reads stdin
 
@@ -307,7 +309,7 @@ class Installer(InstallerBase):
         before = db.stat().st_mtime_ns
         bin_systemctl = self.bin / "systemctl"
         bin_systemctl.write_text('#!/bin/sh\necho "systemctl $*" >> "$FETM_ROOT/.calls.log"\n[ "$1" = "is-active" ] && exit 3\nexit 0\n')
-        r = self.run_install("--no-password")
+        r = self.run_install("--no-password", health_wait=3)
         self.assertNotEqual(r.returncode, 0, "no server answers, so the installer must fail loudly")
         self.assertIn("did not answer", r.stderr)
         self.assertEqual(db.stat().st_mtime_ns, before)

@@ -122,10 +122,15 @@ def _lane_spans(log, devs, wins):
     return moving, own
 
 
+def _echoed(s) -> bool:
+    return "echoed" in s.keys() and bool(s["echoed"])
+
+
 def _check(s, heard, close_ms: Optional[int]) -> Optional[tuple]:
     """(why, code, pair) for a shot fired in its time that may not be one clean shot: another report on the same firing
     point within CLOSE_MS before it (a double load, an echo, the paper drive, noise), or four microphone times that
-    disagree (a double load, a disturbed shot). None if neither."""
+    disagree (a double load, a disturbed shot), or another lane's target heard it too (FeT Monitor's echoes: a strike
+    on the faceplate). None if none of these."""
     t = s["event_ms"]
     prev = [] if close_ms is None else [h for h in heard if (h[0], h[1] if not h[3] else 0) < (t, s["id"]) and t - h[0] <= close_ms
                                         and not (h[1] == s["id"] and not h[3])]
@@ -136,6 +141,8 @@ def _check(s, heard, close_ms: Optional[int]) -> Optional[tuple]:
                 None if h[3] else {"shot_id": h[1], "n": h[2]})
     if s.get("misfit_um") is not None and s["misfit_um"] > MISFIT_FLAG_UM:
         return (f"the four microphones disagree by {s['misfit_um'] / 1000:.1f} mm: a double load or a disturbed shot?", "inconsistent", None)
+    if _echoed(s):
+        return ("another lane's target heard this shot: a strike on the faceplate?", "neighbour", None)
     return None
 
 

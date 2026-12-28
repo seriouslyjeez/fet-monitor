@@ -171,13 +171,18 @@ class Coaching:
     def view(self, coach: str, device_id: str) -> dict:
         c, now = self.core.db.conn(), self.core.now_ms()
         self._active(c, coach, device_id, now)
-        r = c.execute("SELECT t.*, (SELECT COUNT(*) FROM shots s WHERE s.device_id=t.device_id) AS shot_count "
-                      "FROM targets t WHERE t.device_id=?", (device_id,)).fetchone()
+        r = self._target_row(c, device_id)
         t = self.core.target_entry(c, r, now)
         return {"device_id": device_id, "name": t["name"], "lane": t["lane"], "online": t["online"], "mode": t["mode"],
                 "athlete": t["athlete"]["public_name"] if t["athlete"] else None, "view": t["view"],
                 "history": self.history(c, self._current(c, device_id, now)),
+                "center_on": self.center_on(c, device_id),
                 "sights": self.core.sights_state(c, device_id, shots=True, reveal=True), "sights_cpr": r["sights_cpr"]}
+
+    @staticmethod
+    def _target_row(c, device_id: str):
+        return c.execute("SELECT t.*, (SELECT COUNT(*) FROM shots s WHERE s.device_id=t.device_id) AS shot_count "
+                         "FROM targets t WHERE t.device_id=?", (device_id,)).fetchone()
 
     def _touch(self, coach: str, device_id: str) -> None:
         now = self.core.now_ms()
@@ -203,6 +208,19 @@ class Coaching:
             raise BadRequest("mode must be one of " + ", ".join(MODES))
         self._touch(coach, device_id)
         return self.core.set_mode(device_id, "", mode, new_series=bool(new_series), label=label if mode == "ammo" else None, admin=True)
+
+    def center(self, coach: str, device_id: str, on: bool) -> dict:
+        """Show the shooter their group centre (the display marks it), or stop. Not tied to the sights."""
+        self._touch(coach, device_id)
+        with self.core.db.write() as c:
+            c.execute("UPDATE coach_sessions SET show_center=? WHERE device_id=? AND coach=? AND state='active'",
+                      (int(bool(on)), device_id, coach))
+        self._changed(device_id)
+        return {"center_on": bool(on)}
+
+    def center_on(self, c, device_id: str) -> bool:
+        r = self._current(c, device_id, self.core.now_ms())
+        return r is not None and r["state"] == "active" and bool(r["show_center"])
 
     # ------------------------------------------------------------------------------------------------ past series
     def _history_rows(self, c, r) -> list:
@@ -326,6 +344,8 @@ class Coaching:
                 self.sights(coach, did, a.get("sights"), a.get("cpr"), a.get("clicks"))
             elif action == "mode":
                 self.mode(coach, did, a.get("mode"), a.get("new_series") is True, a.get("label"))
+            elif action == "center":
+                self.center(coach, did, a.get("on") is True)
             elif action == "review":                  # a past series to send with the lane (0: none)
                 sid = a.get("series")
                 if type(sid) is not int:
@@ -355,6 +375,8 @@ class Coaching:
             if s is not None:
                 out["sights"] = {k: s.get(k) for k in ("show", "cpr", "ready", "min_shots", "points", "center_h", "clicks", "suggested")}
         if remote and r["state"] == "active":
+            v = self.core.target_entry(c, self._target_row(c, device_id), now)["view"]
+            out["stats"], out["center"], out["center_on"] = v.get("stats"), v.get("center"), bool(r["show_center"])
             out["history"] = self.history(c, r, published_only=True)
             if r["review_series"] in [h["id"] for h in out["history"]]:
                 v = self.core.series_view(r["review_series"])

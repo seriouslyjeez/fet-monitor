@@ -137,7 +137,7 @@ a.btn.pri{background:var(--accent);color:var(--on-accent);border-color:var(--acc
 body.rangemode header,body.rangemode #ver{display:none}body.rangemode main{max-width:none;--pad:8px}
 body.rangemode .shoot{--face:min(calc(100vh - 16px),calc(100vw - 370px))}
 /* phone: one card, a menu for the rest */
-.phone .face{width:100%;height:auto;margin:6px 0}.phone .row{gap:8px}.menubtn{font-size:20px;padding:4px 12px;line-height:1}
+.phone .face{width:100%;height:auto;margin:6px 0}.phone .facebox{width:min(100%,calc(100dvh - 130px));align-self:center;margin-left:auto;margin-right:auto}.phone .row{gap:8px}.menubtn{font-size:20px;padding:4px 12px;line-height:1}
 .pmenu{display:flex;flex-direction:column;gap:6px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px;margin:6px 0}
 .pmenu>button,.pmenu>a{text-align:left;padding:10px 12px}.pmenu .zoombar button{min-width:30px;padding:4px 7px}
 .pscore{display:flex;gap:12px;align-items:baseline;flex-wrap:wrap}.pscore .v{font-size:40px;font-weight:800;line-height:1}
@@ -161,6 +161,14 @@ table.t td{font-variant-numeric:tabular-nums;height:27px}table.t tr.last td{back
 .lbl{font-weight:500;color:var(--mut)}.kv{display:flex;justify-content:space-between;gap:8px;font-size:13px;font-variant-numeric:tabular-nums}.kv span:first-child{color:var(--mut)}
 .scroll{max-height:300px;overflow:auto}.unit{font-size:20px;color:var(--mut);font-weight:600}
 table.t.kvt td{height:auto}table.t.kvt td:last-child{white-space:nowrap}
+/* coaching: a column for each connected lane, and one sheet of controls over them */
+.cgcols{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px;align-items:start}.cgcols .cgcol{margin:0;min-width:0;display:flex;flex-direction:column;gap:8px}
+.cghead{display:flex;justify-content:space-between;align-items:center;gap:8px}.cgface,.cgsheetface{display:block;width:min(100%,calc(100dvh - 190px));margin:0 auto}.cg .facebox .face{width:100%;height:auto;margin:0}
+.cgmore{display:flex;flex-direction:column;gap:8px}.cgmore p{margin:0}.cg .bulk,.cgover .bulk{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.cgcols+.mc{margin-top:12px}
+.cgover{position:fixed;inset:0;z-index:9;display:flex;align-items:flex-start;justify-content:center;padding:16px;overflow:auto;overscroll-behavior:contain}
+.cgscrim{position:fixed;inset:0;background:rgba(10,16,22,.55)}.cgover .sheet{position:relative;display:flex;flex-direction:column;gap:10px}
+@media (max-width:700px){.cgcols{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.cgcols.one{grid-template-columns:1fr}.cgcols .cgmore{display:none}.cgcols .cgcol{padding:8px}.cghead{flex-wrap:wrap}
+.cgover{padding:0;align-items:flex-end}.cgover .sheet{max-width:none;border-radius:22px 22px 0 0;max-height:94dvh;overflow:auto;padding-bottom:calc(16px + env(safe-area-inset-bottom,0px))}}
 /* overlay */
 body.pagehold{position:fixed;left:0;right:0;width:100%;overflow:hidden}#overlay{overscroll-behavior:contain;position:fixed;inset:0;background:rgba(10,16,22,.55);display:none;align-items:flex-start;justify-content:center;padding:16px;overflow:auto;z-index:10}
 #overlay.open{display:flex}.sheet{background:var(--card);border-radius:20px;max-width:520px;width:100%;padding:16px 18px}.sheet.wide{max-width:760px}
@@ -1419,7 +1427,7 @@ function shooterView(t, S) {
     (L.held_by ? ' · controlled by ' + esc(L.held_by) : '') + (t.queue_depth ? ' · ' + t.queue_depth + (t.queue_depth === 1 ? ' shot' : ' shots') + ' waiting on the target' : '') + '</span>' +
     (mine ? '<button data-act="theme">' + themeLabel() + '</button>' : '') + '<button class="iconbtn" data-act="gear" title="Settings" aria-label="Settings">' + LI.gear + '</button></div>';
   const top = reviewing ? reviewHead(t, v, ammo) + reviewPager(v, ammo) + sessionNav(v, reviewSiblings(S.seriesList, v.series_id), true) + reviewDetail(v) : laneLost(t) + laneClaim(t) + matchBanner(t.match, t, S) + laneSignin(t, S) + laneModes(t, S);
-  const body = ammo ? laneZoom(S.zoom, v.face) + ammoPanel(t, v) + ammoCompare(v, S) + ammoTable(v, true) : laneScore(t, v) + laneZoom(S.zoom, v.face) + laneSeries(v, true) + laneGrid(v);
+  const body = ammo ? laneZoom(S.zoom, v.face) + ammoPanel(t, v) + ammoCompare(v, S) + ammoTable(v, true) : laneScore(t, v) + statsTiles(v) + laneZoom(S.zoom, v.face) + laneSeries(v, true) + laneGrid(v);
   const acts = reviewing ? '' : '<div class="laneacts">' + (mine ? (t.kind === 'practice' ? act('sight', 'sights', 'Sights', !ready) : '') + act('menureview', 'review', 'Review') +
       (t.match ? '' : act('newseries', 'plus', t.kind === 'ammo' ? 'New test' : 'New series')) + exitButton : act('menureview', 'review', 'Review')) + '</div>';
   return '<div class="shoot"><div class="left">' + laneFace(v, mode, S) + '</div>' +
@@ -1478,7 +1486,7 @@ function phoneView(t, S) {
     sessionNav(v, reviewSiblings(S.seriesList, v.series_id), true) + '</div>';
   if (showSignin(t, S)) return '<div class="phone lane">' + laneHead(t, mode, S) + laneMenu(t, S) + laneSigninScreen(t, S) + '</div>';
   return '<div class="phone lane">' + laneHead(t, mode, S) + laneMenu(t, S) + laneLost(t) + laneClaim(t) + matchBanner(t.match, t, S) + (t.athlete ? laneSignin(t, S, true) : '') + laneModes(t, S) +
-    (ammo ? '' : laneScore(t, v)) + laneFace(v, mode, S) + laneZoom(S.zoom, v.face) + (ammo ? laneAmmo(v, S) : laneSeries(v, false) + laneGrid(v)) + laneBar(t, S) + '</div>';
+    (ammo ? '' : laneScore(t, v)) + laneFace(v, mode, S) + laneZoom(S.zoom, v.face) + (ammo ? laneAmmo(v, S) : statsTiles(v) + laneSeries(v, false) + laneGrid(v)) + laneBar(t, S) + '</div>';
 }
 
 // ---- Gear overlay ----
@@ -3182,26 +3190,74 @@ function coachBanner(t) {                        // the lane: a coach asking, or
           : '<p class="mut">Take control of this lane to answer.</p>') + '</section>';
   return '<section class="panel"><div class="row"><span>Coach <b>' + esc(c.coach) + '</b> is connected to this lane.</span>' + (mine ? '<button data-act="coachend">End</button>' : '') + '</div></section>';
 }
-function coachingView(cg, lane) {                // the coach's own page: choose lanes, then work one
+const gapText = ms => { if (ms == null) return '–'; const t = ms / 1000; return t < 60 ? (t < 10 ? t.toFixed(1) : Math.round(t)) + ' s' : Math.floor(t / 60) + ' min ' + Math.round(t % 60) + ' s'; };
+const centerText = c => !c ? '–' : [[c[0], 'left', 'right'], [c[1], 'low', 'high']].map(([v, lo, hi]) => Math.abs(v).toFixed(1) + ' mm ' + (v < 0 ? lo : hi)).join(', ');
+function statsTiles(v, center) {                  // average shot and time between shots; the coach also sees the centre
+  const s = v.stats;
+  if (!s || s.average == null) return '';
+  return '<div class="tiles stats">' + [['Average', s.average.toFixed(wholeRings(v) ? 2 : 1)], ['Last gap', gapText(s.gap_last_ms)], ['Average gap', gapText(s.gap_avg_ms)]]
+    .map(([k, x]) => '<div class="tile"><span class="mut">' + k + '</span><b class="num">' + x + '</b></div>').join('') + '</div>' +
+    (center ? '<p class="mut">Group center: ' + centerText(v.center) + '</p>' : '');
+}
+function tenRow(v) {                              // the ten being shot: it starts again with the 11th
+  const ten = v.ten || [];
+  if (!ten.length) return '';
+  const W = wholeRings(v);
+  return '<div class="shotrow" style="grid-template-columns:repeat(5,minmax(0,1fr))">' + Array.from({length: 10}, (_, i) => ten[i]
+    ? '<span class="cell' + (ten[i].inner ? ' x' : '') + (ten[i].miss ? ' m' : '') + '">' + esc(scoreText(ten[i], W)) + '</span>' : '<span class="cell e"></span>').join('') + '</div>';
+}
+function coachingFace(d, cg) {                    // the coach's target: the sight group while sights run, and the centre when shown
+  const v = d.view, g = d.sights, F = faceOf(v.face), zoom = (cg.zoom || {})[d.device_id] || 'auto';
+  const shots = g ? g.points.map(p => ({n: p.n, miss: false, x_mm: p.x_h / 100, y_mm: p.y_h / 100})) : v.bull_shots;
+  const c = d.center_on && !g && v.center ? {x: v.center[0], y: v.center[1]} : undefined;
+  return '<div class="facebox">' + faceSvg(shots, {half: shots.length ? halfFor(zoom, shots, F.projectile_mm / 2, undefined, F) : fullHalf(F), face: F, color: modeColor(d.mode), center: c}) + '</div>';
+}
+const cgTitle = d => (d.lane != null ? 'Lane ' + d.lane : d.name) + ' · ' + (d.athlete || d.view.shooter || 'no name');
+const cgScore = d => (MODES[d.mode] || d.mode) + ' · ' + d.view.count + (d.view.count === 1 ? ' shot' : ' shots') + ' · ' +
+  (wholeRings(d.view) ? d.view.agg.integer : dec(d.view.agg.decimal)) + (d.online ? '' : ' · target not reporting');
+function cgButtons(d) {
+  const b = (label, data, pri) => '<button' + (pri ? ' class="pri"' : '') + ' data-act="cgmode" data-id="' + esc(d.device_id) + '" data-mode="' + data + '"';
+  const same = d.mode === 'sighter' ? 'sighter' : 'practice';
+  return b('', 'sighter', d.mode === 'sighter') + '>Sighters</button>' + b('', 'practice', d.mode === 'practice') + '>Practice</button>' +
+    b('', same) + ' data-new="1">New series</button>' +
+    '<button data-act="cgcenter" data-id="' + esc(d.device_id) + '" data-on="' + (d.center_on ? '' : '1') + '" aria-pressed="' + !!d.center_on + '"' + (d.center_on ? ' class="pri"' : '') + '>' +
+    (d.center_on ? 'Hide group center' : 'Show group center') + '</button>';
+}
+function coachingColumn(d, cg) {                  // one connected lane: the target, then what a coach reads and presses most
+  const open = '#/coaching/' + esc(d.device_id), F = d.view.face;
+  return '<section class="panel cgcol"><div class="cghead"><b>' + esc(cgTitle(d)) + '</b>' + badge(d.mode) + '</div>' +
+    '<a class="cgface" href="' + open + '" aria-label="Controls for ' + esc(cgTitle(d)) + '">' + coachingFace(d, cg) + '</a>' +
+    '<div class="cgmore">' + laneZoom((cg.zoom || {})[d.device_id] || 'auto', F).replace(/data-act="zoom"/g, 'data-act="cgzoom" data-id="' + esc(d.device_id) + '"') +
+    '<p class="mut">' + cgScore(d) + '</p>' + tenRow(d.view) + statsTiles(d.view, d.center_on) +
+    '<div class="bulk">' + cgButtons(d) + '<a class="tlink" href="' + open + '">Controls</a></div></div></section>';
+}
+function coachingSheet(cg, d) {                   // everything for one lane, over the page
+  const inner = !d ? '<p class="mut">Loading…</p>' : cg.review ? coachingReview(cg.review.data) : coachingLane(cg, d);
+  return '<div class="cgover"><a class="cgscrim" href="#/coaching" aria-label="Close"></a><div class="sheet" role="dialog" aria-modal="true" aria-label="Lane controls">' +
+    '<div class="row"><span class="title">' + esc(d ? cgTitle(d) : 'Lane') + '</span><a class="tlink" href="#/coaching">Close</a></div>' +
+    (cg.msg ? '<p class="bad">' + esc(cg.msg) + '</p>' : '') + inner + '</div></div>';
+}
+function coachingView(cg, lane) {                // the coach's own page: a column for each connected lane
   if (!cg || !cg.status) return '<div class="mc"><div class="panel"><p class="mut">Loading…</p></div></div>';
   const msg = cg.msg ? '<p class="bad">' + esc(cg.msg) + '</p>' : '';
   if (!cg.status.logged_in) return staffSignIn('Coaching', 'coaching', signForm(), S.signMsg);
-  if (lane) return '<div class="mc">' + (cg.view ? coachingLane(cg) : '<div class="panel"><p class="mut">Loading…</p></div>') + msg + '</div>';
+  const views = cg.views || {}, mine = (cg.lanes || []).filter(l => l.state === 'active' && views[l.device_id]);
   const row = l => {
     const id = esc(l.device_id), b = (act, label, pri) => '<button' + (pri ? ' class="pri"' : '') + ' data-act="' + act + '" data-id="' + id + '">' + label + '</button>';
-    const right = l.in_match ? '<span class="mut">In a match</span>' : l.state === 'active' ? '<a class="tlink" href="#/coaching/' + id + '">Open</a>' : l.state === 'requested' ? '<span class="mut">Waiting for Yes</span> ' + b('cgend', 'Cancel') :
+    const right = l.in_match ? '<span class="mut">In a match</span>' : l.state === 'active' ? '<a class="tlink" href="#/coaching/' + id + '">Controls</a>' : l.state === 'requested' ? '<span class="mut">Waiting for Yes</span> ' + b('cgend', 'Cancel') :
       l.state === 'busy' ? '<span class="mut">With another coach</span>' : !l.why_not ? b('cgask', 'Ask', true) : '<span class="mut">' + esc(l.why_not) + '</span>';
     return '<div class="row"><span><b>' + esc((l.lane != null ? 'Lane ' + l.lane : l.name)) + '</b> · ' + esc(l.athlete || 'no name') + '<br><span class="mut">' + (l.online ? (MODES[l.mode] || l.mode) + ' · ' + l.shots + (l.shots === 1 ? ' shot' : ' shots') : 'Not reporting') + '</span></span><span>' + right + '</span></div>';
   };
-  return '<div class="mc"><div class="panel"><div class="row"><span class="title">Coaching</span></div>' +
-    (cg.lanes || []).map(row).join('') + msg + '<p class="mut">The shooter says Yes on the lane\'s display; on a lane with none, on its page while holding control. A connection ends after 30 minutes with no shot and no coach action.</p></div></div>';
+  const others = (cg.lanes || []).filter(l => !(l.state === 'active' && views[l.device_id]));
+  return '<div class="cg">' + (mine.length ? '<div class="cgcols' + (mine.length === 1 ? ' one' : '') + '">' + mine.map(l => coachingColumn(views[l.device_id], cg)).join('') + '</div>' : '') +
+    '<div class="mc"><div class="panel"><div class="row"><span class="title">' + (mine.length ? 'Other lanes' : 'Coaching') + '</span></div>' +
+    others.map(row).join('') + msg + '<p class="mut">The shooter says Yes on the lane\'s display; on a lane with none, on its page while holding control. A connection ends after 30 minutes with no shot and no coach action.</p></div></div></div>' +
+    (lane ? coachingSheet(cg, views[lane]) : '');
 }
-function coachingLane(cg) {
-  const d = cg.view, v = d.view, g = d.sights, F = faceOf(v.face), W = wholeRings(v);
+function coachingLane(cg, d) {
+  const v = d.view, g = d.sights;
   const b = (act, label, extra, pri) => '<button' + (pri ? ' class="pri"' : '') + ' data-act="' + act + '"' + (extra || '') + '>' + label + '</button>';
   const sb = (a, label, pri) => b('cgsight', label, ' data-a="' + a + '"', pri);
-  if (cg.review) return coachingReview(cg.review.data);
-  const shots = g ? g.points.map(p => ({n: p.n, miss: false, x_mm: p.x_h / 100, y_mm: p.y_h / 100})) : v.bull_shots;
   const mm = (h, lo, hi) => (Math.abs(h) / 100).toFixed(1) + ' mm ' + (h < 0 ? lo : hi);
   let sights = '';
   if (d.mode === 'practice') {
@@ -3214,14 +3270,12 @@ function coachingLane(cg) {
         '<div class="bulk">' + (g.ready ? sb('show', 'Send to the lane', true) : '') + (g.show ? sb('hide', 'Hide') : '') + sb('group', 'New group') + sb('end', 'Sights off') + '</div>';
     }
   }
-  return '<div class="panel"><div class="row"><a class="tlink" href="#/coaching">All lanes</a><span class="title">' + esc(d.lane != null ? 'Lane ' + d.lane : d.name) + ' · ' + esc(d.athlete || v.shooter || 'no name') + '</span></div>' +
-    '<p class="mut">' + (MODES[d.mode] || d.mode) + ' · ' + v.count + (v.count === 1 ? ' shot' : ' shots') + ' · ' + (W ? v.agg.integer : dec(v.agg.decimal)) + (d.online ? '' : ' · target not reporting') + '</p>' +
-    '<div class="facebox">' + faceSvg(shots, {half: shots.length ? halfFor('auto', shots, F.projectile_mm / 2, undefined, F) : fullHalf(F), face: F, color: modeColor(d.mode)}) + '</div>' +
-    (g && !shots.length ? '<p class="mut">A new group: it starts with the next shot.</p>' : '') + '</div>' +
+  return '<div class="cgsheetface">' + coachingFace(d, cg) + '</div>' +
+    (g && !g.points.length ? '<p class="mut">A new group: it starts with the next shot.</p>' : '') +
+    '<p class="mut">' + cgScore(d) + '</p>' + tenRow(v) + statsTiles(v, d.center_on) + '<div class="bulk">' + cgButtons(d) + '</div>' +
     (sights ? '<div class="panel"><h3>Sights</h3>' + sights + '</div>' : '') +
     coachingAmmo(d, cg) + coachingHistory(d.history || []) +
-    '<div class="panel"><div class="bulk">' + b('cgmode', 'Practice', ' data-mode="practice"', d.mode === 'practice') + b('cgmode', 'Sighters', ' data-mode="sighter"', d.mode === 'sighter') +
-    b('cgmode', 'New series', ' data-mode="' + (d.mode === 'sighter' ? 'sighter' : 'practice') + '" data-new="1"') + b('cgend', 'End coaching', ' data-id="' + esc(d.device_id) + '"') + '</div></div>';
+    '<div class="bulk">' + b('cgend', 'End coaching', ' data-id="' + esc(d.device_id) + '"') + '</div>';
 }
 const mmf = v => v == null ? '–' : v.toFixed(2) + ' mm';
 function coachingAmmo(d, cg) {                   // an ammo test for this lane: start one, and its group
@@ -3305,9 +3359,11 @@ async function refresh() {
       if (cg.status.logged_in) {
         const got = await coachCall('/lanes');
         cg.lanes = got.status === 200 ? got.data.lanes.sort(byLane) : [];
-        cg.view = null;
-        if (dr.lane) { const v = await coachCall('/lanes/' + dr.lane); if (v.status === 200) cg.view = v.data; else location.hash = '#/coaching'; }
-        if (cg.review && (!cg.view || cg.review.lane !== dr.lane)) cg.review = null;
+        const views = {};                                     // every connected lane at once
+        await Promise.all(cg.lanes.filter(l => l.state === 'active').map(async l => { const v = await coachCall('/lanes/' + l.device_id); if (v.status === 200) views[l.device_id] = v.data; }));
+        cg.views = views;
+        if (dr.lane && !views[dr.lane]) location.hash = '#/coaching';
+        if (cg.review && (!views[dr.lane] || cg.review.lane !== dr.lane)) cg.review = null;
       }
     }
     const t = current();
@@ -3591,15 +3647,16 @@ function sightRedraw(t) {
 }
 
 async function coachingAct(el, a) {
-  const cg = S.cg = S.cg || {}, val = n => (document.getElementById(n) || {}).value, lane = route().lane, d = el.dataset;
+  const cg = S.cg = S.cg || {}, val = n => (document.getElementById(n) || {}).value, d = el.dataset, lane = d.id && a !== 'cgreview' ? d.id : route().lane;
+  if (a === 'cgzoom') { (cg.zoom = cg.zoom || {})[d.id] = d.z; return render(true); }
   if (a === 'cgclick') {
-    const g = cg.view.sights, c = Object.assign({}, cg.clicks || g.clicks || g.suggested);
+    const g = cg.views[lane].sights, c = Object.assign({}, cg.clicks || g.clicks || g.suggested);
     c[d.k] = Math.max(-200, Math.min(200, c[d.k] + +d.d));
     cg.clicks = c;
     return render(true);
   }
   let res;
-  if (a === 'cgask' || a === 'cgend') res = await coachCall('/lanes/' + d.id + '/' + a.slice(2), {});
+  if (a === 'cgask' || a === 'cgend') res = await coachCall('/lanes/' + lane + '/' + a.slice(2), {});
   else if (a === 'cgammo') res = await coachCall('/lanes/' + lane + '/mode', {mode: 'ammo', new_series: true, label: val('cglabel') || ''});
   else if (a === 'cgback') { cg.review = null; return render(true); }
   else if (a === 'cgreview') {
@@ -3608,6 +3665,7 @@ async function coachingAct(el, a) {
     cg.review = r.status === 200 ? {lane: lane, data: r.data} : null;
     return render(true);
   }
+  else if (a === 'cgcenter') res = await coachCall('/lanes/' + lane + '/center', {on: !!d.on});
   else if (a === 'cgmode') res = await coachCall('/lanes/' + lane + '/mode', {mode: d.mode, new_series: !!d.new});
   else if (a === 'cgsight') {
     const body = {action: d.a};
@@ -3617,7 +3675,7 @@ async function coachingAct(el, a) {
   } else return;
   cg.msg = res.status === 200 ? '' : (res.data.error || 'error ' + res.status);
   if (a !== 'cgsight' || d.a !== 'show') cg.clicks = null;        // a new group or lane: the computed numbers again
-  if (a === 'cgend' && lane) location.hash = '#/coaching';
+  if (a === 'cgend' && route().lane) location.hash = '#/coaching';
   await refresh();
   render(true);
 }
@@ -4646,6 +4704,7 @@ function boot() {
   try { const m = JSON.parse(store('fet_sight_marks') || '{}'); if (m && typeof m === 'object') S.marks = m; } catch (e) { S.marks = {}; }
   document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target && (e.target.id === 'su_pw' || e.target.id === 'su_name')) signAct('slogin'); });
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && S.drawer) { e.preventDefault(); openDrawer(false); } else if (e.key === 'Escape' && dismissOverlay(document.getElementById('overlay'))) e.preventDefault();
+    else if (e.key === 'Escape' && route().coaching && route().lane) { e.preventDefault(); location.hash = '#/coaching'; }
     else if (e.key === 'Escape' && S.menu) { e.preventDefault(); S.menu = false; render(true); }
     else if (e.key === 'Escape' && S.ava) { e.preventDefault(); S.ava = false; render(true); } });
   document.addEventListener('click', e => { if (S.ava && !e.target.closest('#ava')) { S.ava = false; render(true); } });   // the avatar menu: a click elsewhere closes it
@@ -4886,7 +4945,7 @@ function renew() {                                               // keep the con
   if (t && t.lease.mine) post('/targets/' + t.device_id + '/control', {name: store('fet_name') || 'Shooter'});
 }
 if (typeof document !== 'undefined' && document.getElementById('app')) boot();
-if (typeof module !== 'undefined') module.exports = {avatarHtml, initialsOf, signinView, signForm, coachBanner, coachingView, e32Bridge, sightsSection, clickWords, cmdText, cmdTrouble, reviewSiblings, sessionNav, laneDisplaysTab, ldTargetLabel, flashWizard, wizPick, wizWatch, WIZ, flashCards, flashForm, flashJob, mcHostedHtml, powerLine, dotOn, powerBadge, printPosters, posterUrl, laneClaim, tvFaces, tvSize, aboutView, staffSignIn, deeptensPanel, updatesPanel, fwSummary, newestImg, targetsTab, rcAttention, boardOf, fwOf, compQual, howItRuns, coachCard, laneSheet, flagSheet, laneNeeds, laneCard, flagsList, phaseList, roBand, nameOn, watchState, watchToggle, watchMatch, watchTargets, watchDensity, placesOf, liveBand, spectTabs, rankingTab, finalPhone, watchView, watchCard, watchPick, spectatorView, resultsList, resultsPhone, drawerHtml, tabStrip, phoneView, laneScore, laneGrid, laneSeries, laneZoom, laneLost, laneBar, laneMenu, laneSigninScreen, showSignin, reviewDetail, reviewBar, laneAmmo, ammoCompare, laneTitle, dtSignin, publishPanel, publishChoice, askPublish, deeptensPanel, dtIcon, byLane, laneOf, tName, FP, fpKey, mcNew, faceWarning, faceOf, AR10, zoomBar, fullHalf, lowestRing, ringRf, sleepers, targetSettingsSheet, targetSettingsAll, linkLines, deliveryCell, firmwareTab, rcTab, RC_TABS, flashPanel, flashSettings, verAtLeast, megaRow, esp32Row, displayRow, displayImages, noKeyReason, targetImages, esp32Images, esp32Update, targetSettingsChanges, TARGET_SETTINGS, systemPanel, sysRequest, osPart, tvFinalBoard, ORD, mcRulebooks, bookLink, bookFile, reviewPage, reviewShot, reviewPager, KIND_MODE, ammoPanel, ammoTable, ammoMarks, ammoCard, coachCard, faceSvg, esc, dec, ringR, autoRing, halfFor, zoomHalf, strip, groupsRow, shotsTable, checkMark, lastPanel, coachView, shooterView, overlayView, dismissOverlay, infoPanel,
+if (typeof module !== 'undefined') module.exports = {avatarHtml, coachingColumn, statsTiles, tenRow, gapText, initialsOf, signinView, signForm, coachBanner, coachingView, e32Bridge, sightsSection, clickWords, cmdText, cmdTrouble, reviewSiblings, sessionNav, laneDisplaysTab, ldTargetLabel, flashWizard, wizPick, wizWatch, WIZ, flashCards, flashForm, flashJob, mcHostedHtml, powerLine, dotOn, powerBadge, printPosters, posterUrl, laneClaim, tvFaces, tvSize, aboutView, staffSignIn, deeptensPanel, updatesPanel, fwSummary, newestImg, targetsTab, rcAttention, boardOf, fwOf, compQual, howItRuns, coachCard, laneSheet, flagSheet, laneNeeds, laneCard, flagsList, phaseList, roBand, nameOn, watchState, watchToggle, watchMatch, watchTargets, watchDensity, placesOf, liveBand, spectTabs, rankingTab, finalPhone, watchView, watchCard, watchPick, spectatorView, resultsList, resultsPhone, drawerHtml, tabStrip, phoneView, laneScore, laneGrid, laneSeries, laneZoom, laneLost, laneBar, laneMenu, laneSigninScreen, showSignin, reviewDetail, reviewBar, laneAmmo, ammoCompare, laneTitle, dtSignin, publishPanel, publishChoice, askPublish, deeptensPanel, dtIcon, byLane, laneOf, tName, FP, fpKey, mcNew, faceWarning, faceOf, AR10, zoomBar, fullHalf, lowestRing, ringRf, sleepers, targetSettingsSheet, targetSettingsAll, linkLines, deliveryCell, firmwareTab, rcTab, RC_TABS, flashPanel, flashSettings, verAtLeast, megaRow, esp32Row, displayRow, displayImages, noKeyReason, targetImages, esp32Images, esp32Update, targetSettingsChanges, TARGET_SETTINGS, systemPanel, sysRequest, osPart, tvFinalBoard, ORD, mcRulebooks, bookLink, bookFile, reviewPage, reviewShot, reviewPager, KIND_MODE, ammoPanel, ammoTable, ammoMarks, ammoCard, coachCard, faceSvg, esc, dec, ringR, autoRing, halfFor, zoomHalf, strip, groupsRow, shotsTable, checkMark, lastPanel, coachView, shooterView, overlayView, dismissOverlay, infoPanel,
   statusUrl, rangeView, matchView, tvBoard, tvCompBoard, resultsPage, resultsIndex, printResults, scoreCards, mcCompPage, mcCompNew, competitorSheet, shotSheet, lateSheet, finalsPanel, finalPanel, finalTable, officialPanel, incidentReport, incidentCsv, statusLine, corrText, ruleNotes, placeSection, moveSheet, mcList, deletable, tvTargets, tvUrl, displaysTab, displayEditor, displayPage, readOnly, displayFollows, DISPLAY_RE, commandsPanel, correctionsPanel, matchBanner, matchUsersPanel, fmtClock, remainingNow, mcConsole, mcNew, mcFormatEditor, fwJobText, updatesPanel, parseCpr, clicksFor, sightAllowed, sightSince, sightResult, sightView, S};
 </script>
 </body>

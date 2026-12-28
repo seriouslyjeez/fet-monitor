@@ -410,9 +410,13 @@ class LaneDisplays:
             "totals": {"shots": agg["shots"], "score": str(agg["integer"]) if whole else "%.1f" % agg["decimal"],
                        "x": agg["x"], "misses": agg["misses"]},
             "match": match,
+            "ten": [score_text(s, whole) for s in v.get("ten", [])],          # FeT Display 0.4.1+ lists them
+            "center": None,
             "sights": self._sights(core.sights_state(c, r["device_id"], shots=True)),
             "server_time_ms": now,
         }
+        if v.get("center") and core.coaching.center_on(c, r["device_id"]):    # the coach shows the group's centre
+            out["center"] = {"x_h": int(round(v["center"][0] * 100)), "y_h": int(round(v["center"][1] * 100))}
         co = t["coaching"]                               # a coach asking or connected (FeT Display 0.4.0+ shows it)
         out["coach"] = None if co is None else {"id": co["id"], "name": co["coach"], "state": co["state"]}
         out["rev"] = hashlib.sha256(json.dumps(_stable(out), sort_keys=True).encode()).hexdigest()[:16]

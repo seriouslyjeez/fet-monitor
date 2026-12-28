@@ -482,7 +482,9 @@ seconds). `"pairing": "none"`: the token is no display's (removed, replaced, exp
      "totals": {"shots", "score", "x", "misses"},
      "match": {"match_id", "name", "competitor", "fp", "label", "state", "kind", "remaining_ms", "ends_at_ms", "next",
                "in_record", "sighting", "position", "buttons": ["start_record", "back_to_sighters"]} | null,
-     "coach": {"id", "name", "state": "requested" | "active"} | null}   a coach asking or connected (0.4.0+)
+     "coach": {"id", "name", "state": "requested" | "active"} | null,   a coach asking or connected (0.4.0+)
+     "ten": ["9.4", "M"],           the ten being shot, oldest first: it starts again with the 11th (0.4.1+)
+     "center": {"x_h", "y_h"} | null}   that ten's centre, only while the coach shows it (0.4.1+)
 
 Scores are text, as the screens write them ("10.4"; whole rings on a conventional face; "M" for a miss). `rev` does not
 change as clocks count down: count from `ends_at_ms` against `server_time_ms` (when `state` is running) and from
@@ -526,13 +528,19 @@ malformed request.
 
 The Monitor's sign-in round (`POST /api/monitor/v1/signins`) also carries coaching (FeT Monitor `fetserver/coaching.py`,
 deepTENS `monitors/coaching.py`). Sent: `coach_acks` `[{id, ok, why}]`. Returned: `coach_actions`
-`[{id, coach (deepTENS user id), name, lane, action: "ask"|"end"|"sights"|"mode", sights?, cpr?, clicks?, mode?,
-new_series?}]` and `coaching_watch` (a coach's page is open: send every lane). A lane in `/lanes` then carries
+`[{id, coach (deepTENS user id), name, lane, action: "ask"|"end"|"sights"|"mode"|"review"|"center", sights?, cpr?, clicks?,
+mode?, new_series?, series?, on?}]` and `coaching_watch` (a coach's page is open: send every lane). A lane in `/lanes` then carries
 `coach_why_not`, `coaching` `{id, coach (null: a coach of this Monitor), name, state, via}` and, for the connected
-deepTENS coach, `sights`. An athlete under 13 is sent with `coaches`: the only deepTENS user ids that may connect. A
+deepTENS coach, `sights`, `stats` `{average, gap_last_ms, gap_avg_ms}`, `center` `[x_mm, y_mm]` or null (the centre of
+the ten being shot) and `center_on` (the display marks it; FeT Monitor 1.4.0+). An athlete under 13 is sent with `coaches`: the only deepTENS user ids that may connect. A
 phone action may be `coach_yes` / `coach_no` (with `ref`, the request's id) or `coach_end`.
 
 More actions: `"mode"` also takes `"ammo"` (with `label`); `"review"` (with `series`, 0 for none) asks for one past
 series. For the connected deepTENS coach a lane also carries `history` (at most 20:
 `{id, started_ms, kind, label, count, total, size_mm}`; matches that are not published are left out), `review`
 `{id, shots}` (its last 60) and, in an ammo test, `ammo` `{label, shots, misses, size_mm, spread_cc_mm, mean_radius_mm}`.
+
+## Echoes (FeT Monitor 1.4.0+)
+A FeT target miss heard by one or two microphones within 150 ms of another lane's report heard by more is an echo (a
+strike on that lane's faceplate, heard next door): it is kept in `echoes`, not in `shots`, in either order of arrival,
+and listed in the match log. The lane that was heard is flagged "check this shot" (match code `neighbour`).

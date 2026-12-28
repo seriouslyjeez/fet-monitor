@@ -39,6 +39,11 @@ def forget(y0=0, y1=H):
         del _drawn[k]
 
 
+def forget_at(*keys):
+    for k in keys:
+        _drawn.pop(k, None)
+
+
 def _text(s, text, x, y, scale, colour, width, key=None):
     """A text field: text in a box width wide (cut to fit), the rest of the box empty. The font is fixed-width, so a
     field that showed something before at the same place, size and colour draws only the characters that changed
@@ -156,11 +161,17 @@ def _top(v):
 
 
 def _face_key(v):
-    return (v["face"]["id"], [(sh["n"], sh["x_h"], sh["y_h"], sh["miss"]) for sh in v["shots"]])
+    return (v["face"]["id"], [(sh["n"], sh["x_h"], sh["y_h"], sh["miss"]) for sh in v["shots"]], _centre(v))
+
+
+def _centre(v):
+    """(x_h, y_h) of the group's centre while the coach shows it, else None."""
+    c = v.get("center")
+    return (c["x_h"], c["y_h"]) if c else None
 
 
 def _panel_key(v, problem):
-    return (v["mode"], v.get("bull"), v.get("bulls"), v.get("last"), v["totals"], v["target"]["online"], problem,
+    return (v["mode"], v.get("bull"), v.get("bulls"), v.get("last"), v["totals"], v.get("ten"), v["target"]["online"], problem,
             {k: x for k, x in (v.get("match") or {}).items() if k not in ("remaining_ms", "ends_at_ms")})
 
 
@@ -197,7 +208,7 @@ def target(s, v, problem=None, prev=None, zoom="full"):
     if full or _top(pv) != _top(v):
         top(s, v)
     if full or _face_key(pv) != _face_key(v) or pz != zoom:
-        face(s, v, zoom)
+        face(s, v, zoom, _centre(v))
     if full or _panel_key(pv, pp) != _panel_key(v, problem):
         panel(s, v, problem)
         return True
@@ -220,16 +231,42 @@ def panel(s, v, problem=None):
     _text(s, tot["score"], PX, y + 74, 2 if len(tot["score"]) * 16 <= PW else 1, ui.FG, PW)
     _text(s, "%d shots" % tot["shots"], PX, y + 94, 1, ui.DIM, PW)
     _text(s, ("%d X" % tot["x"]) + ("  %d M" % tot["misses"] if tot["misses"] else ""), PX, y + 106, 1, ui.DIM, PW)
+    silent = (problem or "TARGET SILENT") if problem or not v["target"]["online"] else ""
+    # Under the totals: the ten shots, or the match clock, or a problem line. What gives way is wiped first, then
+    # what takes its place is written.
+    listed = not v.get("match") and not silent
+    if not listed:
+        ten_shots(s, v, False)
     clock(s, v)
-    _text(s, (problem or "TARGET SILENT") if problem or not v["target"]["online"] else "", PX, FY + 152, 1, ui.BAD, PW)
+    if silent or (PX, FY + 152) in _drawn:
+        _text(s, silent, PX, FY + 152, 1, ui.BAD, PW)
+    if not silent:
+        forget_at((PX, FY + 152))
+    if listed:
+        ten_shots(s, v, True)
+
+
+def ten_shots(s, v, show):
+    """The ten being shot, two by five, under the totals: it starts again with the 11th shot and with a new series
+    (user 2026-12-28). Not in a match (the clock is there), nor over a problem line."""
+    ten = v.get("ten") or []
+    for i in range(10):
+        score = ten[i] if show and i < len(ten) else ""
+        key = "ten%d" % i
+        if score or key in _drawn:
+            _text(s, score, PX + 8 + (i % 2) * 52, FY + 119 + (i // 2) * 9, 1, ui.BAD if score == "M" else ui.FG, 40, key)
+        if not show:
+            _drawn.pop(key, None)                  # whatever takes this space clears it itself
 
 
 def clock(s, v, now_server_ms=None):
     """The match clock (counted here from ends_at_ms; FeT Monitor's time is now_server_ms)."""
     m = v.get("match")
     y = FY + 124
-    if not m:
-        s.fill(PX, y, PW, 40, ui.BG)
+    if not m:                                     # clear a clock that was there; the ten shots use this space otherwise
+        if (PX, y) in _drawn or (PX, y + 12) in _drawn:
+            s.fill(PX, y, PW, 40, ui.BG)
+            forget_at((PX, y), (PX, y + 12))
         return
     _text(s, (m.get("label") or m.get("state") or "")[: PW // 8], PX, y, 1, ui.DIM, PW)
     if m.get("state") == "running" and m.get("ends_at_ms") and now_server_ms:

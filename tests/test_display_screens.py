@@ -85,6 +85,17 @@ assert [x[4] for x in b] == ["coach_end"], b
 check("coached sights", b)
 assert [x[:5] for x in target.sights(s, a, None, a)] == [x[:5] for x in b]     # nothing changed: the button stays
 assert target.sights(s, dict(base, sights=grp), None, a) == []                  # the coach left: it goes
+tens = ["10.9", "9.0", "M", "8.7", "10.0", "7.1", "9.9", "8.0", "10.4", "9.3"]
+match = {"label": "Sighting", "state": "running", "remaining_ms": 60000, "buttons": []}
+views["ten"] = dict(base, ten=tens)
+views["ten centre"] = dict(base, ten=tens[:3], center={"x_h": 150, "y_h": -200})
+views["ten match"] = dict(base, ten=tens, match=match)
+for name in ("ten", "ten centre", "ten match"):
+    check(name, target.target_with_button(s, views[name]))
+target.target_with_button(s, views["ten"])
+ten_px = bytes(s.px)
+target.clock(s, views["ten"], views["ten"]["server_time_ms"])
+assert bytes(s.px) == ten_px, "the clock's tick wipes the ten shots"
 names = list(views)
 bad = []
 for a in names:                                        # every view drawn over every other: only the changes are drawn,
@@ -96,7 +107,8 @@ for a in names:                                        # every view drawn over e
             s.px[:] = bytes(len(s.px))
             target.target_with_button(s, views[b], pb)
             if bytes(s.px) != updated:
-                bad.append((a, b, pa, pb))
+                d = [i // 2 for i in range(0, len(updated), 2) if updated[i:i + 2] != s.px[i:i + 2]]
+                bad.append((a, b, (min(i %% 320 for i in d), min(d) // 320, max(i %% 320 for i in d), max(d) // 320)))
 assert not bad, ("an update is not the picture a full drawing gives", bad[:5], len(bad))
 for a in names:
     target.target_with_button(s, views[a])

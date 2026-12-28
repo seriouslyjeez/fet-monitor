@@ -420,15 +420,75 @@ class Core:
         n, e, s, w = p["raw_counts"]
         if not sol.ok and sum(1 for t in p["counts"] if t is not None) >= 3:   # heard by enough, but fits no point
             self._store_unplaced(c, event_id, device_id, event_ms, p["seq"], (n, e, s, w))
+            self._take_echoes(c, event_id, device_id, event_ms)
             return
         miss = not sol.ok                                                   # never a position from a failed solve
+        if miss and 0 < bin(p["mask"]).count("1") <= self.ECHO_MICS:
+            src = self._heard_elsewhere(c, device_id, event_ms)
+            if src is not None:
+                self._store_echo(c, event_id, device_id, event_ms, p["seq"], p["mask"], src)
+                return
         self._store_shot(c, event_id, device_id, event_ms, p["seq"], miss,
                          None if miss else int(round(sol.x * 100)), None if miss else int(round(sol.y * 100)),
                          n, e, s, w, p["ms"] / 1000.0, None, p["temp_c"], None,
                          auth=int(p["authenticated"]), mic_mask=p["mask"], face_us=p["face_us"],
                          misfit_um=None if miss or sol.residual_mm is None else int(round(sol.residual_mm * 1000)))
+        if bin(p["mask"]).count("1") > self.ECHO_MICS:
+            self._take_echoes(c, event_id, device_id, event_ms)
         if not miss and p["authenticated"]:
             self._eco_paper(c, device_id, p["boot"], event_ms, (sol.x * sol.x + sol.y * sol.y) ** 0.5)
+
+    # ---- echoes: another lane's noise is not a shot ----------------------------
+    ECHO_MICS = 2                                       # a report heard by this many microphones or fewer can be an echo
+    ECHO_MS = 150                                       # ... within this of another lane's report heard by more
+
+    def _heard_elsewhere(self, c, device_id: str, event_ms: int):
+        """(event id, device) of the nearest report on another lane, heard by more than ECHO_MICS microphones, within
+        ECHO_MS of event_ms; None if there is none."""
+        span = (device_id, event_ms - self.ECHO_MS, event_ms + self.ECHO_MS)
+        rows = []
+        for table, mask in (("shots", "mic_mask"), ("unplaced", "NULL")):
+            rows += c.execute(f"""SELECT event_id, device_id, event_ms, n, e, s, w, {mask} AS mic_mask FROM {table}
+                                  WHERE device_id<>? AND event_ms BETWEEN ? AND ?""", span).fetchall()
+        rows = [r for r in rows if (bin(r["mic_mask"]).count("1") if r["mic_mask"] is not None else
+                                    sum(1 for k in ("n", "e", "s", "w") if r[k] is not None)) > self.ECHO_MICS]
+        if not rows:
+            return None
+        r = min(rows, key=lambda r: abs(r["event_ms"] - event_ms))
+        return r["event_id"], r["device_id"]
+
+    def _store_echo(self, c, event_id, device_id, event_ms, shot_number, mask, source, seg_id=None, series_id=None, stream=None):
+        if seg_id is None:
+            seg = c.execute("""SELECT * FROM segments WHERE device_id=? AND started_ms<=?
+                               AND (ended_ms IS NULL OR ended_ms>?) ORDER BY id DESC LIMIT 1""",
+                            (device_id, event_ms, event_ms)).fetchone()
+            if seg is not None:
+                seg_id, series_id = seg["id"], seg["series_id"]
+                stream = "sighter" if seg["mode"] == "sighter" else "scored"
+        c.execute("""INSERT INTO echoes (event_id, device_id, event_ms, shot_number, mic_mask, segment_id, series_id, stream,
+                                         source_event_id, source_device) VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                  (event_id, device_id, event_ms, shot_number, mask, seg_id, series_id, stream, *source))
+        log.info("%s: a miss heard by %d microphone(s) with a shot of %s: an echo, not counted",
+                 device_id, bin(mask).count("1"), source[1])
+
+    def _take_echoes(self, c, event_id, device_id, event_ms) -> None:
+        """This report arrived after its echoes did: take them out of the shots. A miss somebody has already decided
+        or corrected stays."""
+        rows = c.execute("""SELECT * FROM shots WHERE device_id<>? AND event_ms BETWEEN ? AND ? AND is_miss=1
+                            AND mic_mask IS NOT NULL ORDER BY id""",
+                         (device_id, event_ms - self.ECHO_MS, event_ms + self.ECHO_MS)).fetchall()
+        for r in rows:
+            if not 0 < bin(r["mic_mask"]).count("1") <= self.ECHO_MICS:
+                continue
+            if c.execute("SELECT 1 FROM shot_decisions WHERE shot_id=?", (r["id"],)).fetchone() or \
+                    c.execute("SELECT 1 FROM shot_corrections WHERE shot_id=?", (r["id"],)).fetchone():
+                continue
+            c.execute("DELETE FROM shots WHERE id=?", (r["id"],))
+            if r["series_id"] is not None and r["series_no"] is not None:
+                c.execute("UPDATE shots SET series_no=series_no-1 WHERE series_id=? AND stream=? AND series_no>?",
+                          (r["series_id"], r["stream"], r["series_no"]))
+            self._store_echo(c, r["event_id"], r["device_id"], r["event_ms"], r["shot_number"], r["mic_mask"],
+                             (event_id, device_id), r["segment_id"], r["series_id"], r["stream"])
 
     ECO_FRESH_MS = 30_000                               # a shot delivered later than this moves no paper (it is long gone)
 
@@ -1285,7 +1345,9 @@ class Core:
     def _checks(self, c, series_id: int) -> tuple:
         """({shot id: why}, [unplaced reports]) for one series: shots too soon after another report or whose
         microphones disagree, and shots heard but not placed. Shown in practice too; only a match decides."""
-        shots = c.execute("SELECT id, event_ms, series_no, misfit_um, stream FROM shots WHERE series_id=?", (series_id,)).fetchall()
+        shots = c.execute("SELECT id, event_ms, series_no, misfit_um, stream, "
+                          "EXISTS(SELECT 1 FROM echoes e WHERE e.source_event_id=shots.event_id) AS echoed "
+                          "FROM shots WHERE series_id=?", (series_id,)).fetchall()
         un = c.execute("SELECT id, event_ms, stream FROM unplaced WHERE series_id=? ORDER BY event_ms, id", (series_id,)).fetchall()
         heard = [(r["event_ms"], r["id"], r["series_no"], False) for r in shots] + [(u["event_ms"], u["id"], None, True) for u in un]
         out = {}
@@ -1333,9 +1395,29 @@ class Core:
         return {"series_id": ser["id"], "kind": ser["kind"], "stream": stream, "shooter": ser["shooter"], "label": ser["label"],
                 "open": ser["ended_ms"] is None, "count": n, "total": ser["total"] if stream == "scored" and ser["kind"] == "match" else None,
                 "bull_size": bs, "group_size": gs, "agg": self._aggregate(rows), "groups": groups,
-                "bull_index": idx, "bull_count": bull_count,
+                "bull_index": idx, "bull_count": bull_count, **self._shot_stats(rows, F.face(ser["face_id"])),
                 "bull_shots": [self._brief(r, checks=checks) for r in rows[idx * bs:(idx + 1) * bs]],
                 "last_shot": self._brief(rows[-1], checks=checks) if rows else None, "face": F.view(F.face(ser["face_id"]))}
+
+    TEN = 10                                            # shooters shoot in tens (user 2026-12-28)
+
+    def _shot_stats(self, rows, face) -> dict:
+        """For the lane page, the coach and the display: the average shot, the time between shots, the ten being shot
+        (it starts again with the 11th) and that ten's centre (None until two of its shots are on the card)."""
+        if not rows:
+            return {"stats": {"average": None, "gap_last_ms": None, "gap_avg_ms": None}, "ten": [], "center": None}
+        whole = F.view(face).get("decimal") is False
+        total = sum(r["ring"] for r in rows) if whole else sum(r["tenths"] for r in rows) / 10.0
+        times = sorted(r["event_ms"] for r in rows)
+        gaps = [b - a for a, b in zip(times, times[1:])]
+        ten = rows[(len(rows) - 1) // self.TEN * self.TEN:]
+        on = [r for r in ten if not r["is_miss"]]
+        center = None
+        if len(on) >= 2:
+            center = [round(sum(r[k] for r in on) / len(on) / 100.0, 2) for k in ("ax_h", "ay_h")]
+        return {"stats": {"average": round(total / len(rows), 2), "gap_last_ms": gaps[-1] if gaps else None,
+                          "gap_avg_ms": int(sum(gaps) / len(gaps)) if gaps else None},
+                "ten": [self._brief(r) for r in ten], "center": center}
 
     def _groups(self, rows, gs: int) -> list:
         """The series of `gs` shots (tens): their numbers and totals."""
@@ -1366,7 +1448,8 @@ class Core:
                     "total": None, "bull_size": 1, "group_size": 1, "agg": zero, "groups": [], "bull_index": 0,
                     "bull_count": 1, "bull_shots": [], "last_shot": None, "full_count": 0,
                     "ammo": group_stats([], t["projectile_h"]) | {"misses": 0}, "face": F.view(F.face(t["face_id"]))}
-        return {"series_id": None, "kind": kind, "stream": "scored", "shooter": None, "label": None, "open": True, "count": 0,
+        return {"stats": {"average": None, "gap_last_ms": None, "gap_avg_ms": None}, "ten": [], "center": None,
+                "series_id": None, "kind": kind, "stream": "scored", "shooter": None, "label": None, "open": True, "count": 0,
                 "total": t["total_match"] if kind == "match" else None,
                 "bull_size": t["bull_size"], "group_size": t["group_size"], "agg": zero, "groups": [],
                 "bull_index": 0, "bull_count": 1, "bull_shots": [], "last_shot": None, "full_count": 0,

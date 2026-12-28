@@ -222,7 +222,8 @@ scatter directly; without either it is a poor shooter (8 mm). Use `--miss-rate 0
 
 ## Tests
 
-    python3 -m unittest discover -s tests -t .
+    python3 tools/run_tests.py            # every test file at once, a few minutes faster
+    python3 -m unittest discover -s tests -t .   # the same tests one at a time
 
 Tests: scoring boundaries and ISSF geometry, your real captured shot/miss/ECHO lines,
 duplicate and out-of-order delivery, time reconstruction across outages and reboots,

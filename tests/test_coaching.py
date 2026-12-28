@@ -40,6 +40,40 @@ class Coach(CtlCase):
         self.co.answer("a1", ALICE, self.open()["id"], True)
         self.assertEqual(self.co.view("rivera", "a1")["mode"], "practice")
 
+    def test_the_ten_and_the_stats(self):
+        self.connect()
+        self.assertEqual(self.co.view("rivera", "a1")["view"]["ten"], [])
+        for i in range(10):
+            self.shoot(1000 * (i + 1), x="2.00", y="1.00")
+        v = self.co.view("rivera", "a1")["view"]
+        self.assertEqual(len(v["ten"]), 10)
+        self.assertEqual((v["stats"]["gap_last_ms"], v["stats"]["gap_avg_ms"]), (1000, 1000))
+        self.assertEqual(v["stats"]["average"], round(v["agg"]["decimal"] / 10, 2))
+        self.shoot(14_000, x="-3.00", y="0.00")            # the 11th: a new ten, one shot: no centre yet
+        v = self.co.view("rivera", "a1")["view"]
+        self.assertEqual(([s["n"] for s in v["ten"]], v["center"], v["stats"]["gap_last_ms"]), ([11], None, 4000))
+        self.shoot(15_000, x="-5.00", y="2.00")
+        self.assertEqual(self.co.view("rivera", "a1")["view"]["center"], [-4.0, 1.0])
+        self.co.mode("rivera", "a1", "practice", True)
+        v = self.co.view("rivera", "a1")["view"]
+        self.assertEqual((v["ten"], v["center"], v["stats"]["average"]), ([], None, None))
+
+    def test_the_group_centre_is_the_coach_s_switch(self):
+        with self.assertRaises(Forbidden):
+            self.co.center("rivera", "a1", True)
+        self.connect()
+        self.assertFalse(self.co.view("rivera", "a1")["center_on"])
+        self.co.center("rivera", "a1", True)
+        self.assertTrue(self.co.view("rivera", "a1")["center_on"])
+        with self.assertRaises(Forbidden):
+            self.co.center("kim", "a1", False)
+        self.co.center("rivera", "a1", False)
+        self.assertFalse(self.co.view("rivera", "a1")["center_on"])
+        self.co.center("rivera", "a1", True)
+        self.co.end("rivera", "a1")
+        self.connect()
+        self.assertFalse(self.co.view("rivera", "a1")["center_on"], "gone with the connection")
+
     def test_no(self):
         self.co.ask("rivera", "a1")
         self.co.answer("a1", ALICE, self.open()["id"], False)
@@ -235,6 +269,22 @@ class Display(CtlCase):
         self.co.answer("a1", ALICE, self.seen()["id"], False)     # refusing from the page is always allowed
         self.assertIsNone(self.seen())
 
+    def test_the_display_gets_the_ten_and_the_centre_only_when_shown(self):
+        self.seen(fw="0.4.1")
+        self.co.ask("rivera", "a1")
+        self.press("coach_yes", coach_id=self.seen(fw="0.4.1")["id"])
+        self.shoot(1000, x="2.00", y="1.00")
+        self.shoot(2000, x="4.00", y="3.00")
+        view = lambda: self.ld.view(self.ld.auth(self.token))
+        self.assertEqual((len(view()["ten"]), view()["center"]), (2, None))
+        rev = view()["rev"]
+        self.co.center("rivera", "a1", True)
+        v = view()
+        self.assertEqual(v["center"], {"x_h": 300, "y_h": 200})
+        self.assertNotEqual(v["rev"], rev, "the display is told at once")
+        self.press("coach_end")
+        self.assertIsNone(view()["center"])
+
     def test_a_stale_yes(self):
         self.seen()
         self.co.ask("rivera", "a1")
@@ -302,6 +352,15 @@ class Http(CtlCase):
         self.assertEqual(self.req("GET", "/session", cookie=ck, header=False)[0], 403)
         self.assertEqual(self.req("POST", "/session/logout", {}, ck)[0], 200)
         self.assertFalse(self.req("GET", "/session", cookie=ck)[1]["signed_in"])
+
+    def test_the_group_centre_over_http(self):
+        self.core.acquire_control("a1", ALICE, "Alice")
+        _, _, ck = self.login("rivera", "coach-password")
+        self.assertEqual(self.req("POST", "/coach/lanes/a1/center", {"on": True}, ck)[0], 403)
+        self.req("POST", "/coach/lanes/a1/ask", {}, ck)
+        self.core.coaching.answer("a1", ALICE, self.target()["coaching"]["id"], True)
+        self.assertEqual(self.req("POST", "/coach/lanes/a1/center", {"on": True}, ck)[1], {"center_on": True})
+        self.assertTrue(self.req("GET", "/coach/lanes/a1", cookie=ck)[1]["center_on"])
 
     def test_a_role_you_do_not_have_opens_nothing(self):
         _, _, dee = self.login("dee", "director-password")
@@ -411,6 +470,15 @@ class DeepTensCoach(Case):
         self.assertIn("sights", self.lane())
         self.assertEqual(self.coach("end"), (True, ""))
         self.assertIsNone(self.target()["coaching"])
+
+    def test_the_group_centre_from_deeptens(self):
+        self.coach("ask")
+        self.assertFalse(self.coach("center", on=True)[0], "not before Yes")
+        self.yes()
+        self.assertEqual(self.coach("center", on=True), (True, ""))
+        lane = self.lane()
+        self.assertEqual((lane["center_on"], lane["center"]), (True, None))
+        self.assertIn("stats", lane)
 
     def test_nothing_about_coaching_is_sent_unless_wanted(self):
         self.assertNotIn("coaching", self.lane())

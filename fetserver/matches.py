@@ -649,7 +649,8 @@ class Matches:
     def _series_shots(c, series_id) -> list:
         if series_id is None:
             return []
-        return c.execute("SELECT id, event_ms, stream, series_no, is_miss, tenths, ring, inner, ax_h, ay_h, misfit_um FROM shots "
+        return c.execute("SELECT id, event_ms, stream, series_no, is_miss, tenths, ring, inner, ax_h, ay_h, misfit_um, "
+                         "EXISTS(SELECT 1 FROM echoes e WHERE e.source_event_id=shots.event_id) AS echoed FROM shots "
                          "WHERE series_id=? ORDER BY event_ms, id", (series_id,)).fetchall()
 
     @staticmethod
@@ -804,6 +805,12 @@ class Matches:
                              "miss": "a shot, scored as a miss"}[u["decision"]] if u["decision"] else " · NOT DECIDED") +
                                        (" · note: " + u["note"] if u.get("note") else ""),
                              "rule": "", "by": u["decided_by"] or ""})
+            for ln in self._lanes(c, mid):
+                for e in c.execute("SELECT * FROM echoes WHERE series_id=? ORDER BY event_ms, id", (ln["series_id"],)):
+                    rows.append({"at_ms": e["event_ms"], "lane": ln["lane"], "competitor": who_of.get(ln["lane"], ""),
+                                 "what": "Echo from another lane, not counted",
+                                 "detail": "heard by %d microphone(s) as another lane fired" % bin(e["mic_mask"]).count("1"),
+                                 "rule": "", "by": ""})
         for x in self.core.corrections.list(c, mid):
             d = x["data"]
             detail = "; ".join(v for v in (
